@@ -1,0 +1,34 @@
+[project]
+name = "interview-sim"
+version = "0.1.0"
+description = "Mock interview practice app: fit analysis, interview chat and structured feedback"
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes: unused imports, undefined names
+    "I",   # isort: import order
+    "B",   # bugbear: likely bugs
+    "UP",  # pyupgrade: modern syntax
+    "ANN", # require type hints
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
