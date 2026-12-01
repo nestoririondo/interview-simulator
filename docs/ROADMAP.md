@@ -16,7 +16,7 @@ refined when that phase starts.
 ## Phase 1: Fit analysis (1.5h)
 
 - [x] 1.1 Streamlit hello page, explaining reruns and `st.session_state`
-- [ ] 1.2 JD and CV form with input validation (empty, length)
+- [x] 1.2 JD and CV form with input validation (empty, length)
 - [ ] 1.3 First system prompt file and loader
 - [ ] 1.4 Streamed fit analysis: key requirements, strengths, gaps, likely questions
 - [ ] 1.5 Developer sidebar: model, reasoning effort, max tokens, verbosity

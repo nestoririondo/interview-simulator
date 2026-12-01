@@ -61,3 +61,11 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - `st.button` returns True only for the rerun its click caused. It replaces an `onClick` handler.
 - `if __name__ == "__main__"` is true when the file is run, and false when it is imported.
 - `AppTest` runs the page without a browser or server, like React Testing Library.
+
+## 1.2 JD and CV form
+
+- `st.form` groups fields, so the script reruns on submit instead of after each edited field.
+- `with` marks a block that has a setup and a cleanup step. Here, what's inside belongs to the form.
+- Validation lives in `domain`, without Streamlit, and runs on the server. It returns every error.
+- A class method gets the class (`cls`), so it works as a named constructor: `Documents.from_input`.
+- The length check limits cost and oversized input. It doesn't detect prompt injection.
