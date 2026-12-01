@@ -69,3 +69,12 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - Validation lives in `domain`, without Streamlit, and runs on the server. It returns every error.
 - A class method gets the class (`cls`), so it works as a named constructor: `Documents.from_input`.
 - The length check limits cost and oversized input. It doesn't detect prompt injection.
+
+## 1.3 First system prompt and loader
+
+- The system message holds our instructions, and the untrusted JD and CV go in the user message. That
+  lowers the injection risk but doesn't remove it.
+- Zero-shot means instructions without example answers. It is the baseline for the Phase 4 variants.
+- `render_prompt` is a mail merge: read a file, fill in the `$blanks`, fail if they don't match.
+- `**values` collects named arguments into a dict. `*` forces arguments by name, `/` forbids it.
+- A `TypedDict` is a dict with a checked shape, the closest thing to a TypeScript interface.

@@ -17,8 +17,8 @@ refined when that phase starts.
 
 - [x] 1.1 Streamlit hello page, explaining reruns and `st.session_state`
 - [x] 1.2 JD and CV form with input validation (empty, length)
-- [ ] 1.3 First system prompt file and loader
-- [ ] 1.4 Streamed fit analysis: key requirements, strengths, gaps, likely questions
+- [x] 1.3 First system prompt file and loader
+- [ ] 1.4 Streamed fit analysis: key requirements, strengths, gaps
 - [ ] 1.5 Developer sidebar: model, reasoning effort, max tokens, verbosity
 
 ## Phase 2: Mock interview chat (2h)
@@ -28,7 +28,8 @@ refined when that phase starts.
 - [ ] 2.3 Interviewer prompt: persona (friendly, neutral, strict) and difficulty (easy, medium, hard)
 - [ ] 2.4 One question at a time, follow-ups, end of interview
 - [ ] 2.5 Scorecard as validated JSON, rendered in the UI
-- [ ] 2.6 Fit analysis as the second JSON output
+- [ ] 2.6 Fit analysis as the second JSON output. Decide how the text variants from 4.1 stay
+      comparable with it.
 
 ## Phase 3: Security (1.5h)
 
@@ -40,8 +41,9 @@ refined when that phase starts.
 
 ## Phase 4: Prompt lab and evals (2h)
 
-- [ ] 4.1 Five prompt variants as files (zero-shot, few-shot, chain-of-thought, role/persona,
-      structured output) and a selector in the dev sidebar
+- [ ] 4.1 Five variants of the fit analysis system prompt as files (zero-shot, few-shot,
+      chain-of-thought, role/persona, structured output) and a selector in the dev sidebar. All
+      variants share one user message, so only the system prompt changes.
 - [ ] 4.2 Cost per call and per session, from OpenRouter pricing
 - [ ] 4.3 DeepEval setup with a judge model via OpenRouter, with an ADR on the choice of judge
 - [ ] 4.4 Dataset (synthetic JD/CV pairs and attacks) and G-Eval metrics
