@@ -27,3 +27,11 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   guarantees good content.
 - The judge should differ from the generator, because models tend to favour their own output.
 - Pyright is the `tsc` of Python: hints alone are ignored at runtime.
+
+## 0.4 Config and secrets
+
+- A dataclass is a real class with generated `__init__`, `__repr__` and `__eq__`. A TypeScript
+  interface disappears at runtime. `frozen=True` blocks reassignment, also at runtime.
+- `repr=False` keeps the key out of printed output. The value is still readable in code.
+- `load_settings(env)` takes the environment as an argument, so tests never touch the real `.env`.
+- Dataclasses don't validate types at runtime. Pydantic will, which is why we use it for LLM output.

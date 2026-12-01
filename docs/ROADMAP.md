@@ -9,7 +9,7 @@ refined when that phase starts.
 - [x] 0.2 Working agreement, roadmap, learning log, architecture stub
 - [x] 0.3 ADRs 0001–0006: tooling, Streamlit, OpenRouter via the `openai` SDK, prompts as files,
       Pydantic, model and settings
-- [ ] 0.4 Typed config and secrets from `.env`, plus Pyright in basic mode
+- [x] 0.4 Typed config and secrets from `.env`, plus Pyright in basic mode
 - [ ] 0.5 Raw `httpx` call showing the request and response, plus a temperature test
 - [ ] 0.6 The same call via the `openai` SDK
 

@@ -17,11 +17,11 @@ This is the most important section.
 - **Loop per slice:**
   1. Propose the plan in a few bullets and wait for my OK.
   2. Implement.
-  3. Run ruff and pytest.
+  3. Run ruff, pyright and pytest.
   4. Explain.
   5. Suggest a commit message. Commit only when I approve.
 - **I run the setup and git commands.** Give them to me with a brief explanation of each. You write
-  the files and run ruff and pytest to check them.
+  the files and run ruff, pyright and pytest to check them.
 - **Decisions:** give the options with trade-offs and recommend one. Write or update an ADR once
   I've decided.
 - **Learning log:** after each slice, append 3–5 lines to `docs/learning-log.md` on what I should
@@ -41,13 +41,15 @@ prompting techniques, LLM settings, message roles, output types, weaknesses and 
 uv sync                        # install from uv.lock
 uv run ruff check .            # lint
 uv run ruff format .           # format
+uv run pyright                 # type check
 uv run pytest                  # test
 ```
 
 ## Conventions
 
 - Python 3.13, managed with `uv`. Add dependencies with `uv add`, only in the slice that needs them.
-- Type hints everywhere. Ruff's `ANN` rules check that they exist, not that they are correct.
+- Type hints everywhere. Ruff's `ANN` rules check that they exist, and Pyright checks that
+  they are correct.
 - Application code in `src/interview_sim/` (`llm`, `prompts`, `domain`, `security`, `ui`). Create a
   subpackage with its first file.
 - The UI is a single Streamlit page with stages: setup, interview, scorecard.
