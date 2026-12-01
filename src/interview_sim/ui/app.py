@@ -1,37 +1,93 @@
 """The Streamlit page. Run it with: uv run streamlit run src/interview_sim/ui/app.py"""
 
-import streamlit as st
+import logging
 
+import streamlit as st
+from openai import OpenAIError
+
+from interview_sim.config import ConfigError, load_settings
 from interview_sim.domain.documents import Documents
+from interview_sim.llm.client import EmptyAnswerError, Reply, create_client, stream_messages
+from interview_sim.prompts.fit_analysis import build_messages
+
+MODEL = "openai/gpt-6-luna"
+MAX_TOKENS = 4000
+REASONING_EFFORT = "low"
+
+logger = logging.getLogger(__name__)
 
 
 def main() -> None:
     st.set_page_config(page_title="Interview Simulator")
     st.title("Interview Simulator")
+    # pop reads the flag and deletes it, so one click can never cause more than one paid call.
+    running = st.session_state.pop("running", False)
 
     # Inside a form, editing a field does not rerun the script. Only submitting does.
     with st.form("setup"):
         job_description = st.text_area("Job description", key="job_description", height=200)
         cv = st.text_area("CV", key="cv", height=200)
-        submitted = st.form_submit_button("Continue", key="submit", type="primary")
+        st.form_submit_button(
+            "Analyse fit", key="submit", type="primary", disabled=running, on_click=start
+        )
 
-    if submitted:
-        save_documents(Documents.from_input(job_description, cv))
+    if running:
+        submit(Documents.from_input(job_description, cv))
+        # Draw the page again: the button is enabled and the saved result is shown.
+        st.rerun()
 
-    if "documents" in st.session_state:
-        st.success("Your job description and CV are ready.")
+    show_result()
 
 
-def save_documents(documents: Documents) -> None:
+def start() -> None:
+    """Button callback. Streamlit calls it before the rerun, so the button is drawn disabled."""
+    st.session_state["running"] = True
+    # Forget earlier results, so the page never mixes old and new input.
+    for key in ("documents", "analysis", "errors"):
+        st.session_state.pop(key, None)
+
+
+def submit(documents: Documents) -> None:
     errors = documents.errors()
-    for error in errors:
+    if not errors:
+        st.session_state["documents"] = documents
+        errors = analyse(documents)
+    st.session_state["errors"] = errors
+
+
+def analyse(documents: Documents) -> list[str]:
+    """Call the model, show the answer as it arrives, and save it. Return any errors."""
+    try:
+        with st.spinner("Analysing your fit..."):
+            stream = stream_messages(
+                create_client(load_settings()),
+                build_messages(documents),
+                model=MODEL,
+                max_tokens=MAX_TOKENS,
+                reasoning_effort=REASONING_EFFORT,
+            )
+            st.write_stream(stream)
+        st.session_state["analysis"] = stream.reply
+    except ConfigError as error:
+        return [str(error)]
+    except EmptyAnswerError:
+        return ["The model returned an empty answer. Please try again."]
+    except OpenAIError as error:
+        # Log only the type: the details could contain parts of the request.
+        logger.error("Fit analysis failed: %s", type(error).__name__)
+        return ["The model could not be reached or stopped early. Please try again."]
+    return []
+
+
+def show_result() -> None:
+    for error in st.session_state.get("errors", []):
         st.error(error)
 
-    if errors:
-        # Forget an earlier valid submission, so the page never mixes old and new input.
-        st.session_state.pop("documents", None)
-    else:
-        st.session_state["documents"] = documents
+    reply: Reply | None = st.session_state.get("analysis")
+    if reply is not None:
+        st.markdown(reply.text)
+        if reply.finish_reason != "stop":
+            st.warning("This answer is incomplete, because the model stopped before the end.")
 
 
 # streamlit run executes this file as __main__, so importing it does not draw the page.

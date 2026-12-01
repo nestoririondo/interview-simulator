@@ -78,3 +78,13 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - `render_prompt` is a mail merge: read a file, fill in the `$blanks`, fail if they don't match.
 - `**values` collects named arguments into a dict. `*` forces arguments by name, `/` forbids it.
 - A `TypedDict` is a dict with a checked shape, the closest thing to a TypeScript interface.
+
+## 1.4 Streamed fit analysis
+
+- A generator (`yield`) pauses after each piece, like `function*`. `ReplyStream` passes the text on
+  and keeps the "bill" (tokens, cost, finish reason), which comes in the last piece.
+- The answer is saved in `session_state`, so reruns show it again without paying again.
+- A button callback runs before the script, so the button can be drawn disabled during the call.
+- `pop` uses the flag up before the call. Resetting it afterwards risked an endless loop of paid calls.
+- `conftest.py` hides the key and blocks the network in every test, so no test can cost money.
+- Known risk until 3.3: the answer is shown as Markdown, which can load images from any URL.

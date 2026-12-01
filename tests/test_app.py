@@ -1,49 +1,182 @@
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any, Literal
 
 import pytest
+import streamlit as st
+from openai import OpenAIError
 from streamlit.testing.v1 import AppTest
 
+from interview_sim import config
+from interview_sim.config import Settings
 from interview_sim.domain.documents import MIN_CHARS, Documents
+from interview_sim.llm import client
+from interview_sim.llm.client import EmptyAnswerError, Reply
 
 APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
 VALID = "x" * MIN_CHARS
 
 
+class FakeModel:
+    """Replaces stream_messages. Counts calls, and answers or fails as the test asks."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.messages: Any = None
+        self.reply = Reply("Hello", "stop", 1, 1, 0.0)
+        self.error: Exception | None = None
+
+    def stream_messages(self, _client: object, messages: object, **_: object) -> "FakeModel":
+        self.calls += 1
+        self.messages = messages
+        return self
+
+    def __iter__(self) -> Iterator[str]:
+        yield "Hel"
+        if self.error:
+            raise self.error
+        yield "lo"
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
+    fake = FakeModel()
+    monkeypatch.setattr(client, "stream_messages", fake.stream_messages)
+    monkeypatch.setattr(config, "load_settings", lambda: Settings("fake"))
+    return fake
+
+
 @pytest.fixture
 def app() -> AppTest:
-    return AppTest.from_file(str(APP_FILE)).run()
+    # The first run loads heavy modules, so allow more than the default 3 seconds.
+    return AppTest.from_file(str(APP_FILE), default_timeout=20).run()
 
 
-def submit(app: AppTest, job_description: str, cv: str) -> None:
+def submit(app: AppTest, job_description: str = VALID, cv: str = VALID) -> None:
     app.text_area(key="job_description").set_value(job_description)
     app.text_area(key="cv").set_value(cv)
     app.button(key="submit").click().run()
+
+
+def shown(app: AppTest) -> list[str]:
     assert not app.exception
+    return [element.value for element in app.markdown]
 
 
-def test_first_run_shows_no_messages(app: AppTest) -> None:
-    assert not app.exception
-    assert not app.error and not app.success
+def test_first_run_calls_nothing(model: FakeModel, app: AppTest) -> None:
+    assert shown(app) == []
+    assert not app.error
+    assert model.calls == 0
 
 
-def test_valid_documents_are_saved(app: AppTest) -> None:
-    submit(app, VALID, f" {VALID} ")
+def test_answer_is_shown_once_and_saved(model: FakeModel, app: AppTest) -> None:
+    submit(app, cv=f" {VALID} ")
+    assert shown(app) == ["Hello"]
+    assert not app.warning and not app.error
+    assert app.session_state["analysis"] == model.reply
     assert app.session_state["documents"] == Documents(VALID, VALID)
-    assert len(app.success) == 1
+    assert VALID in model.messages[1]["content"]
 
-    # The confirmation survives a rerun in which nothing was submitted.
+
+def test_reruns_do_not_pay_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
     app.run()
-    assert len(app.success) == 1
+    assert shown(app) == ["Hello"]
+    assert model.calls == 1
 
 
-def test_shows_every_error(app: AppTest) -> None:
+def test_every_submit_calls_the_model_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.reply = Reply("New answer", "stop", 1, 1, 0.0)
+    submit(app)
+    assert shown(app) == ["New answer"]
+    assert model.calls == 2
+
+
+def test_button_is_disabled_during_the_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn: list[tuple[bool, int]] = []
+    real_button = st.form_submit_button
+
+    def record(
+        label: str, *, key: str, type: Literal["primary"], disabled: bool, on_click: Callable
+    ) -> bool:
+        drawn.append((disabled, model.calls))
+        return real_button(label, key=key, type=type, disabled=disabled, on_click=on_click)
+
+    monkeypatch.setattr(st, "form_submit_button", record)
+    submit(app)
+    # (disabled, calls so far): disabled before the call, enabled after it.
+    assert drawn == [(True, 0), (False, 1)]
+
+
+@pytest.mark.parametrize("reason", ["length", "incomplete"])
+def test_cut_off_answer_has_a_warning(model: FakeModel, app: AppTest, reason: str) -> None:
+    model.reply = Reply("Hello", reason, 1, 1, 0.0)
+    submit(app)
+    assert shown(app) == ["Hello"]
+    assert "incomplete" in app.warning[0].value
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (EmptyAnswerError("secret"), "empty answer"),
+        (OpenAIError("secret"), "could not be reached"),
+    ],
+)
+def test_failed_call(
+    model: FakeModel,
+    app: AppTest,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    message: str,
+) -> None:
+    model.error = error
+    submit(app)
+    assert shown(app) == []
+    [shown_error] = [element.value for element in app.error]
+    assert message in shown_error
+    assert "secret" not in shown_error and "secret" not in caplog.text
+    assert "analysis" not in app.session_state
+    assert not app.button(key="submit").disabled
+    assert app.text_area(key="cv").value == VALID
+
+
+def test_missing_key_explains_the_fix(app: AppTest) -> None:
+    submit(app)
+    assert shown(app) == []
+    assert "Copy .env.example to .env" in app.error[0].value
+
+
+def test_invalid_form_shows_every_error_and_calls_nothing(model: FakeModel, app: AppTest) -> None:
     submit(app, "", "too short")
     assert len(app.error) == 2
-    assert "documents" not in app.session_state
+    assert model.calls == 0
+    assert not app.button(key="submit").disabled
 
 
-def test_invalid_resubmit_forgets_the_old_documents(app: AppTest) -> None:
-    submit(app, VALID, VALID)
-    submit(app, VALID, "")
+def test_invalid_resubmit_forgets_the_old_results(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    submit(app, cv="")
+    assert shown(app) == []
     assert "documents" not in app.session_state
-    assert not app.success
+    assert "analysis" not in app.session_state
+
+
+def test_success_clears_old_errors(model: FakeModel, app: AppTest) -> None:
+    submit(app, cv="")
+    submit(app)
+    assert not app.error
+    assert shown(app) == ["Hello"]
+
+
+def test_crash_leaves_the_button_usable_after_a_rerun(model: FakeModel, app: AppTest) -> None:
+    model.error = ValueError("a bug in our code")
+    submit(app)
+    assert len(app.exception) == 1
+    app.run()
+    assert not app.exception
+    assert not app.button(key="submit").disabled
+    assert model.calls == 1
