@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Mock interview practice app: fit analysis, interview chat and structured feedback"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "httpx>=0.29.0",
+    "openai>=3.61.0",
     "python-dotenv>=1.2.4",
 ]
 
@@ -14,6 +14,7 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "ruff>=0.17.6",

@@ -44,3 +44,11 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - Output tokens cost 5 times more than input on Luna. OpenRouter returns the cost in `usage.cost`.
 - HTTP 200 doesn't mean a setting was used. `require_parameters` makes OpenRouter refuse instead.
 - Change one thing at a time: the first test changed two settings, so it needed a control run.
+
+## 0.6 The same call through the SDK
+
+- The `openai` SDK builds the same POST as the raw call. Changing `base_url` points it at OpenRouter.
+- OpenRouter's own fields need a side door: `extra_body` going out, `model_extra` coming back.
+- An empty answer is an error we raise, for example when reasoning uses up `max_tokens`.
+- Tests replace the client with a `MagicMock`, so they need no network, key or money.
+- Pyright found that this SDK uses `httpx2`, not our `httpx`. Passing tests alone had hidden it.

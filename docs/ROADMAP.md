@@ -11,7 +11,7 @@ refined when that phase starts.
       Pydantic, model and settings
 - [x] 0.4 Typed config and secrets from `.env`, plus Pyright in basic mode
 - [x] 0.5 Raw `httpx` call showing the request and response, plus a temperature test
-- [ ] 0.6 The same call via the `openai` SDK
+- [x] 0.6 The same call via the `openai` SDK
 
 ## Phase 1: Fit analysis (1.5h)
 
