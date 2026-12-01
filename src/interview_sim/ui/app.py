@@ -7,12 +7,19 @@ from openai import OpenAIError
 
 from interview_sim.config import ConfigError, load_settings
 from interview_sim.domain.documents import Documents
+from interview_sim.domain.samples import Sample, load_sample
 from interview_sim.llm.client import EmptyAnswerError, Reply, create_client, stream_messages
 from interview_sim.prompts.fit_analysis import build_messages
 
 MODEL = "openai/gpt-6-luna"
 MAX_TOKENS = 4000
 REASONING_EFFORT = "low"
+
+SAMPLE_LABELS = {
+    Sample.STRONG: "Strong match",
+    Sample.PARTIAL: "Partial match",
+    Sample.POOR: "Poor match (career change)",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +29,8 @@ def main() -> None:
     st.title("Interview Simulator")
     # pop reads the flag and deletes it, so one click can never cause more than one paid call.
     running = st.session_state.pop("running", False)
+
+    show_samples(disabled=running)
 
     # Inside a form, editing a field does not rerun the script. Only submitting does.
     with st.form("setup"):
@@ -39,10 +48,36 @@ def main() -> None:
     show_result()
 
 
+def show_samples(*, disabled: bool) -> None:
+    # Both are disabled during a call: using them would rerun the script and stop the answer.
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        st.selectbox(
+            "Sample documents",
+            list(Sample),
+            key="sample",
+            format_func=lambda sample: SAMPLE_LABELS[sample],
+            disabled=disabled,
+        )
+        st.button("Load sample", key="load_sample", disabled=disabled, on_click=fill_in_sample)
+
+
+def fill_in_sample() -> None:
+    """Button callback. A field's value can only be set before the field is drawn."""
+    # Sample(...) rejects unknown names, because values from the browser can be forged.
+    documents = load_sample(Sample(st.session_state["sample"]))
+    st.session_state["job_description"] = documents.job_description
+    st.session_state["cv"] = documents.cv
+    clear_results()
+
+
 def start() -> None:
     """Button callback. Streamlit calls it before the rerun, so the button is drawn disabled."""
     st.session_state["running"] = True
-    # Forget earlier results, so the page never mixes old and new input.
+    clear_results()
+
+
+def clear_results() -> None:
+    """Forget earlier results, so the page never mixes old and new input."""
     for key in ("documents", "analysis", "errors"):
         st.session_state.pop(key, None)
 

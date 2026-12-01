@@ -88,3 +88,13 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - `pop` uses the flag up before the call. Resetting it afterwards risked an endless loop of paid calls.
 - `conftest.py` hides the key and blocks the network in every test, so no test can cost money.
 - Known risk until 3.3: the answer is shown as Markdown, which can load images from any URL.
+
+## 1.5 Sample documents
+
+- A `StrEnum` is a fixed set of strings that exists at runtime, so we can list it and check against it.
+- A widget's `key` works both ways: the field writes to `session_state`, and assigning there before
+  the field is drawn changes the field. A callback is the place to do that.
+- Any control outside the form reruns the script, which stops a running model call. So all of them
+  are disabled during the call.
+- `{x for x in y}` builds a set. Comparing sets with `==` compares their contents.
+- The samples contain traps (3 months as stand-in lead, WCAG 2.1 against 2.2) to check for honesty.

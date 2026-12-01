@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 from interview_sim import config
 from interview_sim.config import Settings
 from interview_sim.domain.documents import MIN_CHARS, Documents
+from interview_sim.domain.samples import Sample, load_sample
 from interview_sim.llm import client
 from interview_sim.llm.client import EmptyAnswerError, Reply
 
@@ -180,3 +181,80 @@ def test_crash_leaves_the_button_usable_after_a_rerun(model: FakeModel, app: App
     assert not app.exception
     assert not app.button(key="submit").disabled
     assert model.calls == 1
+
+
+def load(app: AppTest, sample: Sample) -> None:
+    app.selectbox(key="sample").set_value(sample)
+    app.button(key="load_sample").click().run()
+    assert not app.exception
+
+
+@pytest.mark.parametrize("sample", Sample)
+def test_sample_fills_the_fields_for_free(model: FakeModel, app: AppTest, sample: Sample) -> None:
+    submit(app, "x" * 200, "y" * 200)  # text that the sample should replace
+    load(app, sample)
+    expected = load_sample(sample)
+    assert app.text_area(key="job_description").value == expected.job_description
+    assert app.text_area(key="cv").value == expected.cv
+    assert model.calls == 1  # only the submit
+
+
+def test_loaded_sample_can_be_submitted(model: FakeModel, app: AppTest) -> None:
+    load(app, Sample.POOR)
+    app.button(key="submit").click().run()
+    assert shown(app) == ["Hello"]
+    assert app.session_state["documents"] == load_sample(Sample.POOR)
+
+
+def test_choosing_a_sample_changes_nothing_until_loaded(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.selectbox(key="sample").set_value(Sample.POOR).run()
+    assert app.text_area(key="cv").value == VALID
+    assert shown(app) == ["Hello"]
+    assert model.calls == 1
+
+
+def test_loading_a_sample_forgets_the_old_results(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    load(app, Sample.PARTIAL)
+    assert shown(app) == []
+    assert "documents" not in app.session_state
+
+    submit(app, cv="")
+    load(app, Sample.PARTIAL)
+    assert not app.error
+
+
+@pytest.mark.parametrize("widget", ["selectbox", "button"])
+def test_sample_controls_are_disabled_during_the_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch, widget: str
+) -> None:
+    drawn: list[tuple[bool, int]] = []
+    real_widget = getattr(st, widget)
+
+    def record(*args: object, **kwargs: object) -> object:
+        drawn.append((bool(kwargs["disabled"]), model.calls))
+        return real_widget(*args, **kwargs)
+
+    monkeypatch.setattr(st, widget, record)
+    submit(app)
+    assert drawn == [(True, 0), (False, 1)]
+
+
+def test_every_sample_has_its_own_label(app: AppTest) -> None:
+    labels = app.selectbox(key="sample").options
+    assert len(set(labels)) == len(Sample)
+    assert not set(labels) & set(Sample)
+
+
+def test_unknown_sample_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Offer only a name that Sample does not know, as if it had got past Streamlit's own check.
+    real_selectbox = st.selectbox
+
+    def forged(label: str, _options: list[Sample], *, key: str, **_: object) -> object:
+        return real_selectbox(label, ["../../.env"], key=key)
+
+    monkeypatch.setattr(st, "selectbox", forged)
+    app = AppTest.from_file(str(APP_FILE), default_timeout=20).run()
+    app.button(key="load_sample").click().run()
+    assert "not a valid Sample" in app.exception[0].message
