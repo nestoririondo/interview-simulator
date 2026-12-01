@@ -69,8 +69,9 @@ Checked on OpenRouter's models endpoint on 2026-12-01; recheck before relying on
 - None of the three lists `temperature` or `top_p`. All list `reasoning_effort`, `verbosity`,
   `max_tokens` and structured outputs.
 - Reasoning is mandatory on Sonnet 5.5 and Sol, and on by default but optional on Luna.
-- Plan: reasoning effort is the main dev setting. Temperature is shown only for models that list it,
-  subject to the test in slice 0.5.
+- Plan: reasoning effort is the main dev setting. Temperature is shown only for models that list it.
+- Tested on Luna in 0.5: temperature returns 404 with `require_parameters`, and 200 without it, where
+  nothing shows whether it was used. Details in ADR 0006.
 
 ## Security and privacy
 

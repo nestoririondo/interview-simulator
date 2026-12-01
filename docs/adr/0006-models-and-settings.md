@@ -1,7 +1,7 @@
 # 0006. Models and settings
 
-**Status:** accepted, 2026-12-01. Temperature is provisional until slice 0.5, and the judge until
-Phase 4.
+**Status:** accepted, 2026-12-01. Temperature tested on Luna in slice 0.5. The judge is provisional
+until Phase 4.
 
 ## Context
 
@@ -27,6 +27,23 @@ All three list `reasoning_effort`, `verbosity`, `max_tokens` and structured outp
 - **Luna** as interviewer and guard, **Sonnet 5.5** as judge, used only in evals.
 - **Reasoning effort** is the main developer setting, with max tokens and verbosity. Temperature is
   shown only for models that list it.
+
+## Evidence: temperature on Luna (slice 0.5, 2026-12-01)
+
+One call each with `scripts/raw_call.py`, with `max_tokens` and `reasoning` unchanged:
+
+| `temperature` | `require_parameters` | Result |
+|---|---|---|
+| not sent | false | 200 |
+| not sent | true | 200 |
+| 0.5 | false | 200 |
+| 0.5 | true | 404, failed at "Filter by Parameters" |
+
+- Adding temperature is what made the strict request fail: no available endpoint declares support.
+- Without strict mode the request succeeds, and nothing in the response says whether temperature was
+  used. A slider would look like it works. One call per setting can't show an effect either way.
+- Sonnet 5.5 and Sol weren't tested. For them we rely on OpenRouter's list.
+- The reply reported 0 reasoning tokens at low effort, and included its cost in `usage.cost`.
 
 ## Consequences
 

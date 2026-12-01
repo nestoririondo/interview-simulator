@@ -35,3 +35,12 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - `repr=False` keeps the key out of printed output. The value is still readable in code.
 - `load_settings(env)` takes the environment as an argument, so tests never touch the real `.env`.
 - Dataclasses don't validate types at runtime. Pydantic will, which is why we use it for LLM output.
+
+## 0.5 Raw API call
+
+- A call is one POST with a JSON body: model, `messages` and settings. The answer is in
+  `choices[0].message.content`, with the role `assistant`.
+- `finish_reason` is `stop` when the model finished and `length` when it hit `max_tokens`.
+- Output tokens cost 5 times more than input on Luna. OpenRouter returns the cost in `usage.cost`.
+- HTTP 200 doesn't mean a setting was used. `require_parameters` makes OpenRouter refuse instead.
+- Change one thing at a time: the first test changed two settings, so it needed a control run.
