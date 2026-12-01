@@ -52,3 +52,12 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - An empty answer is an error we raise, for example when reasoning uses up `max_tokens`.
 - Tests replace the client with a `MagicMock`, so they need no network, key or money.
 - Pyright found that this SDK uses `httpx2`, not our `httpx`. Passing tests alone had hidden it.
+
+## 1.1 Streamlit hello page
+
+- Every interaction reruns the whole script, so local variables start over. React also calls the
+  component function again, but only that component and its children, not the whole page.
+- `st.session_state` is a dict-like store per browser session. A page reload starts a new session.
+- `st.button` returns True only for the rerun its click caused. It replaces an `onClick` handler.
+- `if __name__ == "__main__"` is true when the file is run, and false when it is imported.
+- `AppTest` runs the page without a browser or server, like React Testing Library.

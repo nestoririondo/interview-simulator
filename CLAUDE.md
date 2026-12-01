@@ -43,6 +43,7 @@ uv run ruff check .            # lint
 uv run ruff format .           # format
 uv run pyright                 # type check
 uv run pytest                  # test
+uv run streamlit run src/interview_sim/ui/app.py   # start the app
 ```
 
 ## Conventions
