@@ -1,0 +1,54 @@
+# Learning log
+
+One entry per slice, 3–5 lines: what I should now understand. Doubles as review prep.
+
+## 0.1 Project skeleton
+
+- `uv` does the job of pnpm and nvm: `pyproject.toml` is `package.json`, `uv.lock` is the lockfile,
+  `.venv` is `node_modules`. `uv run` is `pnpm exec`.
+- `src/` layout plus an editable install means tests import the installed package, as users would.
+- `__init__.py` makes a folder a package. The project is `interview-sim`, the import `interview_sim`.
+- Type hints aren't enforced at runtime. Ruff's `ANN` only checks that they exist.
+
+## 0.2 Working agreement and docs
+
+- `CLAUDE.md` is loaded into every Claude Code session in this repo, so it holds standing rules.
+  The roadmap holds progress, and ADRs hold the reasons behind decisions.
+- All three allowed models are reasoning models, and none lists `temperature`, so reasoning effort
+  becomes the main setting to tune.
+- Every course requirement and bonus task is mapped to a phase, so scope cuts are visible.
+
+## 0.3 ADRs
+
+- An ADR records a choice, its alternatives, the reason and the downsides.
+- Chat Completions keeps system, user and assistant messages in one list. The Responses API is aimed
+  more at agents.
+- A JSON schema constrains what the model returns, and Pydantic checks what arrives. Neither
+  guarantees good content.
+- The judge should differ from the generator, because models tend to favour their own output.
+- Pyright is the `tsc` of Python: hints alone are ignored at runtime.
+
+## 0.4 Config and secrets
+
+- A dataclass is a real class with generated `__init__`, `__repr__` and `__eq__`. A TypeScript
+  interface disappears at runtime. `frozen=True` blocks reassignment, also at runtime.
+- `repr=False` keeps the key out of printed output. The value is still readable in code.
+- `load_settings(env)` takes the environment as an argument, so tests never touch the real `.env`.
+- Dataclasses don't validate types at runtime. Pydantic will, which is why we use it for LLM output.
+
+## 0.5 Raw API call
+
+- A call is one POST with a JSON body: model, `messages` and settings. The answer is in
+  `choices[0].message.content`, with the role `assistant`.
+- `finish_reason` is `stop` when the model finished and `length` when it hit `max_tokens`.
+- Output tokens cost 5 times more than input on Luna. OpenRouter returns the cost in `usage.cost`.
+- HTTP 200 doesn't mean a setting was used. `require_parameters` makes OpenRouter refuse instead.
+- Change one thing at a time: the first test changed two settings, so it needed a control run.
+
+## 0.6 The same call through the SDK
+
+- The `openai` SDK builds the same POST as the raw call. Changing `base_url` points it at OpenRouter.
+- OpenRouter's own fields need a side door: `extra_body` going out, `model_extra` coming back.
+- An empty answer is an error we raise, for example when reasoning uses up `max_tokens`.
+- Tests replace the client with a `MagicMock`, so they need no network, key or money.
+- Pyright found that this SDK uses `httpx2`, not our `httpx`. Passing tests alone had hidden it.
