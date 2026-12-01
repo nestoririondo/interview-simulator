@@ -17,3 +17,13 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - All three allowed models are reasoning models, and none lists `temperature`, so reasoning effort
   becomes the main setting to tune.
 - Every course requirement and bonus task is mapped to a phase, so scope cuts are visible.
+
+## 0.3 ADRs
+
+- An ADR records a choice, its alternatives, the reason and the downsides.
+- Chat Completions keeps system, user and assistant messages in one list. The Responses API is aimed
+  more at agents.
+- A JSON schema constrains what the model returns, and Pydantic checks what arrives. Neither
+  guarantees good content.
+- The judge should differ from the generator, because models tend to favour their own output.
+- Pyright is the `tsc` of Python: hints alone are ignored at runtime.
