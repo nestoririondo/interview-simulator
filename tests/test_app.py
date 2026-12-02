@@ -24,12 +24,14 @@ class FakeModel:
     def __init__(self) -> None:
         self.calls = 0
         self.messages: Any = None
+        self.settings: dict[str, object] = {}
         self.reply = Reply("Hello", "stop", 1, 1, 0.0)
         self.error: Exception | None = None
 
-    def stream_messages(self, _client: object, messages: object, **_: object) -> "FakeModel":
+    def stream_messages(self, _client: object, messages: object, **settings: object) -> "FakeModel":
         self.calls += 1
         self.messages = messages
+        self.settings = settings
         return self
 
     def __iter__(self) -> Iterator[str]:
@@ -77,6 +79,50 @@ def test_answer_is_shown_once_and_saved(model: FakeModel, app: AppTest) -> None:
     assert app.session_state["analysis"] == model.reply
     assert app.session_state["documents"] == Documents(VALID, VALID)
     assert VALID in model.messages[1]["content"]
+
+
+def test_default_settings(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert model.settings["model"] == "openai/gpt-6-luna"
+    assert model.settings["reasoning_effort"] == "low"
+    assert model.settings["max_tokens"] == 4000
+    assert model.settings["verbosity"] == "medium"
+
+
+@pytest.mark.parametrize(
+    ("widget", "key", "value"),
+    [
+        ("selectbox", "model", "anthropic/claude-sonnet-5.5"),
+        ("selectbox", "reasoning_effort", "high"),
+        ("number_input", "max_tokens", 8000),
+        ("selectbox", "verbosity", "low"),
+    ],
+)
+def test_chosen_setting_is_used_for_the_call(
+    model: FakeModel, app: AppTest, widget: str, key: str, value: object
+) -> None:
+    getattr(app, widget)(key=key).set_value(value).run()
+    submit(app)
+    assert model.settings[key] == value
+
+
+def test_dev_settings_are_disabled_during_the_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn: list[tuple[str, bool, int]] = []
+
+    def recorder(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def record(*args: object, **kwargs: object) -> object:
+            drawn.append((str(kwargs["key"]), bool(kwargs["disabled"]), model.calls))
+            return real_widget(*args, **kwargs)
+
+        return record
+
+    for widget in ("selectbox", "number_input"):
+        monkeypatch.setattr(st.sidebar, widget, recorder(getattr(st.sidebar, widget)))
+    submit(app)
+    keys = ["model", "reasoning_effort", "max_tokens", "verbosity"]
+    assert drawn == [(key, True, 0) for key in keys] + [(key, False, 1) for key in keys]
 
 
 def test_reruns_do_not_pay_again(model: FakeModel, app: AppTest) -> None:

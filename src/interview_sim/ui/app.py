@@ -8,12 +8,19 @@ from openai import OpenAIError
 from interview_sim.config import ConfigError, load_settings
 from interview_sim.domain.documents import Documents
 from interview_sim.domain.samples import Sample, load_sample
-from interview_sim.llm.client import EmptyAnswerError, Reply, create_client, stream_messages
+from interview_sim.llm.client import (
+    VERBOSITIES,
+    EmptyAnswerError,
+    Reply,
+    create_client,
+    stream_messages,
+)
 from interview_sim.prompts.fit_analysis import build_messages
 
-MODEL = "openai/gpt-6-luna"
+# The models the course allows. The first one is the default.
+MODELS = ["openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"]
 MAX_TOKENS = 4000
-REASONING_EFFORT = "low"
+REASONING_EFFORTS = ["low", "medium", "high"]
 
 SAMPLE_LABELS = {
     Sample.STRONG: "Strong match",
@@ -30,6 +37,7 @@ def main() -> None:
     # pop reads the flag and deletes it, so one click can never cause more than one paid call.
     running = st.session_state.pop("running", False)
 
+    show_dev_settings(disabled=running)
     show_samples(disabled=running)
 
     # Inside a form, editing a field does not rerun the script. Only submitting does.
@@ -46,6 +54,33 @@ def main() -> None:
         st.rerun()
 
     show_result()
+
+
+def show_dev_settings(*, disabled: bool) -> None:
+    # Disabled during a call for the same reason as the sample controls.
+    st.sidebar.header("Developer settings")
+    st.sidebar.selectbox("Model", MODELS, key="model", disabled=disabled)
+    st.sidebar.selectbox(
+        "Reasoning effort", REASONING_EFFORTS, key="reasoning_effort", disabled=disabled
+    )
+    # Reasoning tokens count towards the cap, so a low value can leave no room for the answer.
+    st.sidebar.number_input(
+        "Max tokens",
+        min_value=500,
+        max_value=16000,
+        value=MAX_TOKENS,
+        step=500,
+        key="max_tokens",
+        disabled=disabled,
+    )
+    # Medium is the API's own default, used before this setting existed.
+    st.sidebar.selectbox(
+        "Verbosity",
+        VERBOSITIES,
+        index=VERBOSITIES.index("medium"),
+        key="verbosity",
+        disabled=disabled,
+    )
 
 
 def show_samples(*, disabled: bool) -> None:
@@ -97,9 +132,10 @@ def analyse(documents: Documents) -> list[str]:
             stream = stream_messages(
                 create_client(load_settings()),
                 build_messages(documents),
-                model=MODEL,
-                max_tokens=MAX_TOKENS,
-                reasoning_effort=REASONING_EFFORT,
+                model=st.session_state["model"],
+                max_tokens=st.session_state["max_tokens"],
+                reasoning_effort=st.session_state["reasoning_effort"],
+                verbosity=st.session_state["verbosity"],
             )
             st.write_stream(stream)
         st.session_state["analysis"] = stream.reply

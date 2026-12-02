@@ -98,3 +98,16 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   are disabled during the call.
 - `{x for x in y}` builds a set. Comparing sets with `==` compares their contents.
 - The samples contain traps (3 months as stand-in lead, WCAG 2.1 against 2.2) to check for honesty.
+
+## 1.6 Developer sidebar
+
+- The sidebar has four controls: model, reasoning effort, max tokens and verbosity. Each has a `key`,
+  so its value lives in `session_state` and survives reruns.
+- They are disabled during a model call, like the sample controls, because changing one reruns the
+  script and stops the answer.
+- `analyse` reads all four from `session_state`, so no setting is hard-coded any more. The old
+  constants only remain as defaults.
+- Verbosity is a real SDK parameter, so it goes in as `verbosity=`. Reasoning effort is OpenRouter's
+  own field, so it still needs `extra_body`.
+- The `Verbosity` type and the `VERBOSITIES` list live in the client module, so the type checker
+  and the selectbox share one set of values.

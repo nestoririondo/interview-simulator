@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from typing import Literal, get_args
 
 from openai import OpenAI, Stream
 from openai.types import CompletionUsage
@@ -11,6 +12,9 @@ from interview_sim.config import Settings
 
 BASE_URL = "https://openrouter.ai/api/v1"
 TIMEOUT_SECONDS = 60
+
+Verbosity = Literal["low", "medium", "high"]
+VERBOSITIES: list[Verbosity] = list(get_args(Verbosity))
 
 
 class EmptyAnswerError(Exception):
@@ -93,11 +97,13 @@ def stream_messages(
     model: str,
     max_tokens: int,
     reasoning_effort: str,
+    verbosity: Verbosity,
 ) -> ReplyStream:
     stream = client.chat.completions.create(
         model=model,
         messages=list(messages),
         max_tokens=max_tokens,
+        verbosity=verbosity,
         extra_body={"reasoning": {"effort": reasoning_effort}},
         stream=True,
         stream_options={"include_usage": True},

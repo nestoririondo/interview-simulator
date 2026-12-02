@@ -107,7 +107,9 @@ def streaming_client(*chunks: ChatCompletionChunk) -> MagicMock:
 
 
 def start_stream(client: MagicMock) -> ReplyStream:
-    return stream_messages(client, MESSAGES, model="m", max_tokens=50, reasoning_effort="low")
+    return stream_messages(
+        client, MESSAGES, model="m", max_tokens=50, reasoning_effort="low", verbosity="high"
+    )
 
 
 def test_stream_gives_the_text_then_the_reply() -> None:
@@ -124,6 +126,7 @@ def test_stream_sends_our_settings() -> None:
         model="m",
         messages=MESSAGES,
         max_tokens=50,
+        verbosity="high",
         extra_body={"reasoning": {"effort": "low"}},
         stream=True,
         stream_options={"include_usage": True},

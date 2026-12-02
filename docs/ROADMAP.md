@@ -20,7 +20,7 @@ refined when that phase starts.
 - [x] 1.3 First system prompt file and loader
 - [x] 1.4 Streamed fit analysis: key requirements, strengths, gaps
 - [x] 1.5 Sample JDs and CVs (made up: strong, partial and poor match), loaded from a dropdown
-- [ ] 1.6 Developer sidebar: model, reasoning effort, max tokens, verbosity
+- [x] 1.6 Developer sidebar: model, reasoning effort, max tokens, verbosity
 
 ## Phase 2: Mock interview chat (2h)
 
