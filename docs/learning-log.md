@@ -111,3 +111,31 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   own field, so it still needs `extra_body`.
 - The `Verbosity` type and the `VERBOSITIES` list live in the client module, so the type checker
   and the selectbox share one set of values.
+
+## 2.1 ADR on chat history
+
+- The API is stateless: the model remembers nothing between calls, so every turn resends the
+  documents and the whole conversation (ADR 0007).
+- The interview is capped at 6 interviewer questions. Turns the candidate starts (a clarifying
+  question, an off-topic remark) do not count. After the 6th question the interview closes.
+- No trimming: with the cap, the worst case is about 16,000 tokens per request, far below the
+  context window. Trimming comes back only if the cap is removed.
+- A safety limit of about 20 turns stops an interview whose question count goes wrong.
+- Chat answers are limited to 1,500 characters (about 375 tokens), like the form's limits.
+- The cap and the safety limit are decided here but built in 2.4.
+
+## 2.2 Message history and chat UI
+
+- The conversation is a list of `{"role", "content"}` messages in `session_state["chat"]`, the
+  single source of truth. `st.chat_message` draws it again on every rerun.
+- "Start conversation" asks for the opening question. With an empty chat, the documents are the
+  only user message, so no fake candidate turn is needed.
+- `reply_to_chat` sends the system prompt, the documents and the whole chat, then appends the
+  interviewer's reply. `ask_model` holds the streaming call and the error handling, shared with
+  the fit analysis.
+- The `reply_pending` flag works like `running`: a callback sets it and `pop` uses it up, so one
+  answer causes at most one paid call. The chat input is drawn disabled during the call, and
+  `st.rerun()` enables it again afterwards.
+- Errors go to `session_state["chat_errors"]`, because the rerun would wipe an error shown directly.
+- `max_chars` only limits the browser. `save_answer` checks the length again, because a forged
+  request can bypass the browser.

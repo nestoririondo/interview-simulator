@@ -24,8 +24,8 @@ refined when that phase starts.
 
 ## Phase 2: Mock interview chat (2h)
 
-- [ ] 2.1 ADR on chat history: stateless API, turn cap, whether to trim
-- [ ] 2.2 Message history in `session_state` and chat UI
+- [x] 2.1 ADR on chat history: stateless API, turn cap, whether to trim
+- [x] 2.2 Message history in `session_state` and chat UI
 - [ ] 2.3 Interviewer prompt: persona (friendly, neutral, strict) and difficulty (easy, medium, hard)
 - [ ] 2.4 One question at a time, follow-ups, end of interview
 - [ ] 2.5 Scorecard as validated JSON, rendered in the UI
