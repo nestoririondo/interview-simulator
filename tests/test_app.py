@@ -1,0 +1,306 @@
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, Literal
+
+import pytest
+import streamlit as st
+from openai import OpenAIError
+from streamlit.testing.v1 import AppTest
+
+from interview_sim import config
+from interview_sim.config import Settings
+from interview_sim.domain.documents import MIN_CHARS, Documents
+from interview_sim.domain.samples import Sample, load_sample
+from interview_sim.llm import client
+from interview_sim.llm.client import EmptyAnswerError, Reply
+
+APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
+VALID = "x" * MIN_CHARS
+
+
+class FakeModel:
+    """Replaces stream_messages. Counts calls, and answers or fails as the test asks."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.messages: Any = None
+        self.settings: dict[str, object] = {}
+        self.reply = Reply("Hello", "stop", 1, 1, 0.0)
+        self.error: Exception | None = None
+
+    def stream_messages(self, _client: object, messages: object, **settings: object) -> "FakeModel":
+        self.calls += 1
+        self.messages = messages
+        self.settings = settings
+        return self
+
+    def __iter__(self) -> Iterator[str]:
+        yield "Hel"
+        if self.error:
+            raise self.error
+        yield "lo"
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
+    fake = FakeModel()
+    monkeypatch.setattr(client, "stream_messages", fake.stream_messages)
+    monkeypatch.setattr(config, "load_settings", lambda: Settings("fake"))
+    return fake
+
+
+@pytest.fixture
+def app() -> AppTest:
+    # The first run loads heavy modules, so allow more than the default 3 seconds.
+    return AppTest.from_file(str(APP_FILE), default_timeout=20).run()
+
+
+def submit(app: AppTest, job_description: str = VALID, cv: str = VALID) -> None:
+    app.text_area(key="job_description").set_value(job_description)
+    app.text_area(key="cv").set_value(cv)
+    app.button(key="submit").click().run()
+
+
+def shown(app: AppTest) -> list[str]:
+    assert not app.exception
+    return [element.value for element in app.markdown]
+
+
+def test_first_run_calls_nothing(model: FakeModel, app: AppTest) -> None:
+    assert shown(app) == []
+    assert not app.error
+    assert model.calls == 0
+
+
+def test_answer_is_shown_once_and_saved(model: FakeModel, app: AppTest) -> None:
+    submit(app, cv=f" {VALID} ")
+    assert shown(app) == ["Hello"]
+    assert not app.warning and not app.error
+    assert app.session_state["analysis"] == model.reply
+    assert app.session_state["documents"] == Documents(VALID, VALID)
+    assert VALID in model.messages[1]["content"]
+
+
+def test_default_settings(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert model.settings["model"] == "openai/gpt-6-luna"
+    assert model.settings["reasoning_effort"] == "low"
+    assert model.settings["max_tokens"] == 4000
+    assert model.settings["verbosity"] == "medium"
+
+
+@pytest.mark.parametrize(
+    ("widget", "key", "value"),
+    [
+        ("selectbox", "model", "anthropic/claude-sonnet-5.5"),
+        ("selectbox", "reasoning_effort", "high"),
+        ("number_input", "max_tokens", 8000),
+        ("selectbox", "verbosity", "low"),
+    ],
+)
+def test_chosen_setting_is_used_for_the_call(
+    model: FakeModel, app: AppTest, widget: str, key: str, value: object
+) -> None:
+    getattr(app, widget)(key=key).set_value(value).run()
+    submit(app)
+    assert model.settings[key] == value
+
+
+def test_dev_settings_are_disabled_during_the_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn: list[tuple[str, bool, int]] = []
+
+    def recorder(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def record(*args: object, **kwargs: object) -> object:
+            drawn.append((str(kwargs["key"]), bool(kwargs["disabled"]), model.calls))
+            return real_widget(*args, **kwargs)
+
+        return record
+
+    for widget in ("selectbox", "number_input"):
+        monkeypatch.setattr(st.sidebar, widget, recorder(getattr(st.sidebar, widget)))
+    submit(app)
+    keys = ["model", "reasoning_effort", "max_tokens", "verbosity"]
+    assert drawn == [(key, True, 0) for key in keys] + [(key, False, 1) for key in keys]
+
+
+def test_reruns_do_not_pay_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.run()
+    assert shown(app) == ["Hello"]
+    assert model.calls == 1
+
+
+def test_every_submit_calls_the_model_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.reply = Reply("New answer", "stop", 1, 1, 0.0)
+    submit(app)
+    assert shown(app) == ["New answer"]
+    assert model.calls == 2
+
+
+def test_button_is_disabled_during_the_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn: list[tuple[bool, int]] = []
+    real_button = st.form_submit_button
+
+    def record(
+        label: str, *, key: str, type: Literal["primary"], disabled: bool, on_click: Callable
+    ) -> bool:
+        drawn.append((disabled, model.calls))
+        return real_button(label, key=key, type=type, disabled=disabled, on_click=on_click)
+
+    monkeypatch.setattr(st, "form_submit_button", record)
+    submit(app)
+    # (disabled, calls so far): disabled before the call, enabled after it.
+    assert drawn == [(True, 0), (False, 1)]
+
+
+@pytest.mark.parametrize("reason", ["length", "incomplete"])
+def test_cut_off_answer_has_a_warning(model: FakeModel, app: AppTest, reason: str) -> None:
+    model.reply = Reply("Hello", reason, 1, 1, 0.0)
+    submit(app)
+    assert shown(app) == ["Hello"]
+    assert "incomplete" in app.warning[0].value
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (EmptyAnswerError("secret"), "empty answer"),
+        (OpenAIError("secret"), "could not be reached"),
+    ],
+)
+def test_failed_call(
+    model: FakeModel,
+    app: AppTest,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    message: str,
+) -> None:
+    model.error = error
+    submit(app)
+    assert shown(app) == []
+    [shown_error] = [element.value for element in app.error]
+    assert message in shown_error
+    assert "secret" not in shown_error and "secret" not in caplog.text
+    assert "analysis" not in app.session_state
+    assert not app.button(key="submit").disabled
+    assert app.text_area(key="cv").value == VALID
+
+
+def test_missing_key_explains_the_fix(app: AppTest) -> None:
+    submit(app)
+    assert shown(app) == []
+    assert "Copy .env.example to .env" in app.error[0].value
+
+
+def test_invalid_form_shows_every_error_and_calls_nothing(model: FakeModel, app: AppTest) -> None:
+    submit(app, "", "too short")
+    assert len(app.error) == 2
+    assert model.calls == 0
+    assert not app.button(key="submit").disabled
+
+
+def test_invalid_resubmit_forgets_the_old_results(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    submit(app, cv="")
+    assert shown(app) == []
+    assert "documents" not in app.session_state
+    assert "analysis" not in app.session_state
+
+
+def test_success_clears_old_errors(model: FakeModel, app: AppTest) -> None:
+    submit(app, cv="")
+    submit(app)
+    assert not app.error
+    assert shown(app) == ["Hello"]
+
+
+def test_crash_leaves_the_button_usable_after_a_rerun(model: FakeModel, app: AppTest) -> None:
+    model.error = ValueError("a bug in our code")
+    submit(app)
+    assert len(app.exception) == 1
+    app.run()
+    assert not app.exception
+    assert not app.button(key="submit").disabled
+    assert model.calls == 1
+
+
+def load(app: AppTest, sample: Sample) -> None:
+    app.selectbox(key="sample").set_value(sample)
+    app.button(key="load_sample").click().run()
+    assert not app.exception
+
+
+@pytest.mark.parametrize("sample", Sample)
+def test_sample_fills_the_fields_for_free(model: FakeModel, app: AppTest, sample: Sample) -> None:
+    submit(app, "x" * 200, "y" * 200)  # text that the sample should replace
+    load(app, sample)
+    expected = load_sample(sample)
+    assert app.text_area(key="job_description").value == expected.job_description
+    assert app.text_area(key="cv").value == expected.cv
+    assert model.calls == 1  # only the submit
+
+
+def test_loaded_sample_can_be_submitted(model: FakeModel, app: AppTest) -> None:
+    load(app, Sample.POOR)
+    app.button(key="submit").click().run()
+    assert shown(app) == ["Hello"]
+    assert app.session_state["documents"] == load_sample(Sample.POOR)
+
+
+def test_choosing_a_sample_changes_nothing_until_loaded(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.selectbox(key="sample").set_value(Sample.POOR).run()
+    assert app.text_area(key="cv").value == VALID
+    assert shown(app) == ["Hello"]
+    assert model.calls == 1
+
+
+def test_loading_a_sample_forgets_the_old_results(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    load(app, Sample.PARTIAL)
+    assert shown(app) == []
+    assert "documents" not in app.session_state
+
+    submit(app, cv="")
+    load(app, Sample.PARTIAL)
+    assert not app.error
+
+
+@pytest.mark.parametrize("widget", ["selectbox", "button"])
+def test_sample_controls_are_disabled_during_the_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch, widget: str
+) -> None:
+    drawn: list[tuple[bool, int]] = []
+    real_widget = getattr(st, widget)
+
+    def record(*args: object, **kwargs: object) -> object:
+        drawn.append((bool(kwargs["disabled"]), model.calls))
+        return real_widget(*args, **kwargs)
+
+    monkeypatch.setattr(st, widget, record)
+    submit(app)
+    assert drawn == [(True, 0), (False, 1)]
+
+
+def test_every_sample_has_its_own_label(app: AppTest) -> None:
+    labels = app.selectbox(key="sample").options
+    assert len(set(labels)) == len(Sample)
+    assert not set(labels) & set(Sample)
+
+
+def test_unknown_sample_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Offer only a name that Sample does not know, as if it had got past Streamlit's own check.
+    real_selectbox = st.selectbox
+
+    def forged(label: str, _options: list[Sample], *, key: str, **_: object) -> object:
+        return real_selectbox(label, ["../../.env"], key=key)
+
+    monkeypatch.setattr(st, "selectbox", forged)
+    app = AppTest.from_file(str(APP_FILE), default_timeout=20).run()
+    app.button(key="load_sample").click().run()
+    assert "not a valid Sample" in app.exception[0].message

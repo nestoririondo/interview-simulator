@@ -18,3 +18,7 @@ dist/
 
 # macOS
 .DS_Store
+
+# AI-agent skills: links into .venv, created by Streamlit
+.agents/
+.claude/

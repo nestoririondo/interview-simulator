@@ -20,6 +20,13 @@ This is the most important section.
   3. Run ruff, pyright and pytest.
   4. Explain.
   5. Suggest a commit message. Commit only when I approve.
+- **Small steps inside a slice.** If a slice has several parts (for example four sidebar controls),
+  build one part per step, each with its own tests, and explain it before the next. Write the
+  learning log and tick the roadmap only once the whole slice is done.
+- **Review conversations.** When I ask to go through a slice or a file, take one slice at a time.
+  Quote the real code or log text verbatim with file and line numbers, then explain it in plain
+  words with the TypeScript/React comparison. If the docs or code don't say something, say so
+  instead of guessing.
 - **I run the setup and git commands.** Give them to me with a brief explanation of each. You write
   the files and run ruff, pyright and pytest to check them.
 - **Decisions:** give the options with trade-offs and recommend one. Write or update an ADR once
@@ -43,6 +50,7 @@ uv run ruff check .            # lint
 uv run ruff format .           # format
 uv run pyright                 # type check
 uv run pytest                  # test
+uv run streamlit run src/interview_sim/ui/app.py   # start the app
 ```
 
 ## Conventions

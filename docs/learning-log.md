@@ -52,3 +52,62 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - An empty answer is an error we raise, for example when reasoning uses up `max_tokens`.
 - Tests replace the client with a `MagicMock`, so they need no network, key or money.
 - Pyright found that this SDK uses `httpx2`, not our `httpx`. Passing tests alone had hidden it.
+
+## 1.1 Streamlit hello page
+
+- Every interaction reruns the whole script, so local variables start over. React also calls the
+  component function again, but only that component and its children, not the whole page.
+- `st.session_state` is a dict-like store per browser session. A page reload starts a new session.
+- `st.button` returns True only for the rerun its click caused. It replaces an `onClick` handler.
+- `if __name__ == "__main__"` is true when the file is run, and false when it is imported.
+- `AppTest` runs the page without a browser or server, like React Testing Library.
+
+## 1.2 JD and CV form
+
+- `st.form` groups fields, so the script reruns on submit instead of after each edited field.
+- `with` marks a block that has a setup and a cleanup step. Here, what's inside belongs to the form.
+- Validation lives in `domain`, without Streamlit, and runs on the server. It returns every error.
+- A class method gets the class (`cls`), so it works as a named constructor: `Documents.from_input`.
+- The length check limits cost and oversized input. It doesn't detect prompt injection.
+
+## 1.3 First system prompt and loader
+
+- The system message holds our instructions, and the untrusted JD and CV go in the user message. That
+  lowers the injection risk but doesn't remove it.
+- Zero-shot means instructions without example answers. It is the baseline for the Phase 4 variants.
+- `render_prompt` is a mail merge: read a file, fill in the `$blanks`, fail if they don't match.
+- `**values` collects named arguments into a dict. `*` forces arguments by name, `/` forbids it.
+- A `TypedDict` is a dict with a checked shape, the closest thing to a TypeScript interface.
+
+## 1.4 Streamed fit analysis
+
+- A generator (`yield`) pauses after each piece, like `function*`. `ReplyStream` passes the text on
+  and keeps the "bill" (tokens, cost, finish reason), which comes in the last piece.
+- The answer is saved in `session_state`, so reruns show it again without paying again.
+- A button callback runs before the script, so the button can be drawn disabled during the call.
+- `pop` uses the flag up before the call. Resetting it afterwards risked an endless loop of paid calls.
+- `conftest.py` hides the key and blocks the network in every test, so no test can cost money.
+- Known risk until 3.3: the answer is shown as Markdown, which can load images from any URL.
+
+## 1.5 Sample documents
+
+- A `StrEnum` is a fixed set of strings that exists at runtime, so we can list it and check against it.
+- A widget's `key` works both ways: the field writes to `session_state`, and assigning there before
+  the field is drawn changes the field. A callback is the place to do that.
+- Any control outside the form reruns the script, which stops a running model call. So all of them
+  are disabled during the call.
+- `{x for x in y}` builds a set. Comparing sets with `==` compares their contents.
+- The samples contain traps (3 months as stand-in lead, WCAG 2.1 against 2.2) to check for honesty.
+
+## 1.6 Developer sidebar
+
+- The sidebar has four controls: model, reasoning effort, max tokens and verbosity. Each has a `key`,
+  so its value lives in `session_state` and survives reruns.
+- They are disabled during a model call, like the sample controls, because changing one reruns the
+  script and stops the answer.
+- `analyse` reads all four from `session_state`, so no setting is hard-coded any more. The old
+  constants only remain as defaults.
+- Verbosity is a real SDK parameter, so it goes in as `verbosity=`. Reasoning effort is OpenRouter's
+  own field, so it still needs `extra_body`.
+- The `Verbosity` type and the `VERBOSITIES` list live in the client module, so the type checker
+  and the selectbox share one set of values.

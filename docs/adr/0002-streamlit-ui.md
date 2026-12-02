@@ -23,4 +23,8 @@ a separate sidebar section.
 - The script reruns from top to bottom on each interaction, so anything that must survive a rerun
   goes in `st.session_state`. This is the biggest shift from React.
 - Less control over layout, styling and interaction than React.
-- Business logic stays out of UI code, so it can be tested without Streamlit.
+- Business logic stays out of UI code, so it can be tested without Streamlit. Only `ui` may import
+  Streamlit: `llm`, `prompts`, `domain` and `security` never do. The UI could then be replaced, for
+  example by FastAPI and Next.js, without rewriting the core.
+- Streamlit is less useful on my CV than React or FastAPI. I accept that, because the learning goal
+  is Python and LLM engineering, and I only need a small part of Streamlit.
