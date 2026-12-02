@@ -8,6 +8,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from interview_sim.config import ConfigError, load_settings
 from interview_sim.domain.documents import Documents
+from interview_sim.domain.interview import Difficulty, Persona
 from interview_sim.domain.samples import Sample, load_sample
 from interview_sim.llm.client import (
     VERBOSITIES,
@@ -17,6 +18,7 @@ from interview_sim.llm.client import (
     stream_messages,
 )
 from interview_sim.prompts.fit_analysis import build_messages
+from interview_sim.prompts.interview import system_prompt
 from interview_sim.prompts.loader import render_prompt
 
 # The models the course allows. The first one is the default.
@@ -179,14 +181,15 @@ def show_chat() -> None:
     """Draw the conversation saved in session state and the box for the next answer."""
     st.header("Mock interview")
     chat = st.session_state.get("chat", [])
+    # pop, like "running": one click or answer causes at most one paid call, even after a failure.
+    pending = st.session_state.pop("reply_pending", False)
+    show_interview_style(locked=bool(chat) or pending)
+
     for message in chat:
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
     for error in st.session_state.get("chat_errors", []):
         st.error(error)
-
-    # pop, like "running": one click or answer causes at most one paid call, even after a failure.
-    pending = st.session_state.pop("reply_pending", False)
     if not chat and not pending:
         st.button("Start conversation", key="start_chat", on_click=request_reply)
     # max_chars is only a hint to the browser. save_answer checks the length again.
@@ -201,6 +204,27 @@ def show_chat() -> None:
         reply_to_chat()
         # Draw the page again: the reply moves into the history and the input is enabled.
         st.rerun()
+
+
+def show_interview_style(*, locked: bool) -> None:
+    # Locked once the interview has started, so the style can't change halfway through.
+    with st.container(horizontal=True):
+        st.selectbox(
+            "Persona",
+            list(Persona),
+            index=list(Persona).index(Persona.UNHINGED),
+            key="persona",
+            format_func=str.capitalize,
+            disabled=locked,
+        )
+        st.selectbox(
+            "Difficulty",
+            list(Difficulty),
+            index=list(Difficulty).index(Difficulty.SADISTIC),
+            key="difficulty",
+            format_func=str.capitalize,
+            disabled=locked,
+        )
 
 
 def save_answer() -> None:
@@ -225,11 +249,14 @@ def request_reply() -> None:
 def reply_to_chat() -> None:
     """Send the documents and the whole chat (ADR 0007), then save the interviewer's reply."""
     documents: Documents = st.session_state["documents"]
+    # Persona(...) and Difficulty(...) reject unknown values, because the browser can forge them.
+    persona = Persona(st.session_state["persona"])
+    difficulty = Difficulty(st.session_state["difficulty"])
     # An empty chat asks for the opening question: the documents are then the only user message.
     chat: list[ChatCompletionMessageParam] = st.session_state.setdefault("chat", [])
     # The documents are untrusted, so they go in a user message and never in the system one.
     messages: list[ChatCompletionMessageParam] = [
-        {"role": "system", "content": render_prompt("interview/system")},
+        {"role": "system", "content": system_prompt(persona, difficulty)},
         {
             "role": "user",
             "content": render_prompt(

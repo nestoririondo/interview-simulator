@@ -26,7 +26,7 @@ refined when that phase starts.
 
 - [x] 2.1 ADR on chat history: stateless API, turn cap, whether to trim
 - [x] 2.2 Message history in `session_state` and chat UI
-- [ ] 2.3 Interviewer prompt: persona (friendly, neutral, strict) and difficulty (easy, medium, hard)
+- [x] 2.3 Interviewer prompt: persona (friendly, blunt, unhinged) and difficulty (easy, tough, sadistic)
 - [ ] 2.4 One question at a time, follow-ups, end of interview
 - [ ] 2.5 Scorecard as validated JSON, rendered in the UI
 - [ ] 2.6 Fit analysis as the second JSON output. Decide how the text variants from 4.1 stay

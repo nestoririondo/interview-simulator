@@ -10,9 +10,11 @@ from streamlit.testing.v1 import AppTest
 from interview_sim import config
 from interview_sim.config import Settings
 from interview_sim.domain.documents import MIN_CHARS, Documents
+from interview_sim.domain.interview import Difficulty, Persona
 from interview_sim.domain.samples import Sample, load_sample
 from interview_sim.llm import client
 from interview_sim.llm.client import EmptyAnswerError, Reply
+from interview_sim.prompts.interview import system_prompt
 
 APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
 VALID = "x" * MIN_CHARS
@@ -122,7 +124,8 @@ def test_dev_settings_are_disabled_during_the_call(
         monkeypatch.setattr(st.sidebar, widget, recorder(getattr(st.sidebar, widget)))
     submit(app)
     keys = ["model", "reasoning_effort", "max_tokens", "verbosity"]
-    assert drawn == [(key, True, 0) for key in keys] + [(key, False, 1) for key in keys]
+    sidebar = [entry for entry in drawn if entry[0] in keys]
+    assert sidebar == [(key, True, 0) for key in keys] + [(key, False, 1) for key in keys]
 
 
 def test_reruns_do_not_pay_again(model: FakeModel, app: AppTest) -> None:
@@ -285,6 +288,45 @@ def test_failed_opening_question_offers_the_button_again(model: FakeModel, app: 
     assert not app.error
 
 
+STYLE_KEYS = ["persona", "difficulty"]
+
+
+def style_selectors(app: AppTest) -> dict[str, bool]:
+    """The style selectors on the page, with whether each is disabled."""
+    return {box.key: box.disabled for box in app.selectbox if box.key in STYLE_KEYS}
+
+
+def test_style_selectors_appear_only_after_the_analysis(model: FakeModel, app: AppTest) -> None:
+    assert style_selectors(app) == {}
+    submit(app, cv="")
+    assert style_selectors(app) == {}
+    submit(app)
+    assert style_selectors(app) == {"persona": False, "difficulty": False}
+
+
+def test_style_defaults_to_the_extremes(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert app.selectbox(key="persona").value == Persona.UNHINGED
+    assert app.selectbox(key="difficulty").value == Difficulty.SADISTIC
+
+
+def test_style_is_locked_once_the_interview_starts(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    assert style_selectors(app) == {"persona": True, "difficulty": True}
+
+    submit(app)
+    assert style_selectors(app) == {"persona": False, "difficulty": False}
+
+
+def test_chosen_style_reaches_the_interviewer(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.selectbox(key="persona").set_value(Persona.FRIENDLY).run()
+    app.selectbox(key="difficulty").set_value(Difficulty.EASY).run()
+    app.button(key="start_chat").click().run()
+    assert model.messages[0]["content"] == system_prompt(Persona.FRIENDLY, Difficulty.EASY)
+
+
 def test_each_answer_gets_one_interviewer_reply(model: FakeModel, app: AppTest) -> None:
     submit(app)
     answer(app, "  First  ")
@@ -419,7 +461,8 @@ def test_sample_controls_are_disabled_during_the_call(
     real_widget = getattr(st, widget)
 
     def record(*args: object, **kwargs: object) -> object:
-        drawn.append((bool(kwargs["disabled"]), model.calls))
+        if kwargs["key"] in ("sample", "load_sample"):
+            drawn.append((bool(kwargs["disabled"]), model.calls))
         return real_widget(*args, **kwargs)
 
     monkeypatch.setattr(st, widget, record)

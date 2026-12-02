@@ -139,3 +139,22 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - Errors go to `session_state["chat_errors"]`, because the rerun would wipe an error shown directly.
 - `max_chars` only limits the browser. `save_answer` checks the length again, because a forged
   request can bypass the browser.
+
+## 2.3 Persona and difficulty
+
+- `Persona` (friendly, blunt, unhinged) and `Difficulty` (easy, tough, sadistic) are `StrEnum`s in
+  `domain/interview.py`. `Persona(value)` rejects forged values, which matters because each value
+  is also a file name.
+- Each value has a short Markdown file in `prompts/interview/persona/` or `.../difficulty/`.
+  `system_prompt` renders the chosen two into the `$persona` and `$difficulty` placeholders of
+  `interview/system.md`. Choosing a file instead of an `if` keeps prompts free of logic (ADR 0004).
+- Two select boxes sit above the chat messages. They are hidden before the analysis, selectable
+  after it, and locked once the interview starts. A new analysis clears the chat, which unlocks them.
+  The defaults are the extremes: unhinged and sadistic.
+- `reply_to_chat` reads both choices from `session_state`, so the selectors drive the system prompt.
+- Example props in a prompt get copied word for word: every interview had the same pigeon until the
+  examples were removed.
+- Mild wording gave a "tough but professional" interviewer. Naming the behaviour outright (shout,
+  sob, "pathetic") got the extremes, but how far it goes also depends on the model.
+- 116 tests: all 9 combinations render with only their own texts, and the selectors follow the
+  three states.

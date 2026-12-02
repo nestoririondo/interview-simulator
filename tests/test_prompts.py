@@ -3,8 +3,10 @@ from pathlib import Path
 import pytest
 
 from interview_sim.domain.documents import Documents
+from interview_sim.domain.interview import Difficulty, Persona
 from interview_sim.prompts import loader
 from interview_sim.prompts.fit_analysis import build_messages
+from interview_sim.prompts.interview import system_prompt
 from interview_sim.prompts.loader import PROMPTS_DIR, PromptError, render_prompt
 
 VARIANTS = sorted(path.stem for path in (PROMPTS_DIR / "fit_analysis/system").glob("*.md"))
@@ -54,3 +56,18 @@ def test_documents_go_only_in_the_user_message(variant: str) -> None:
     assert user.get("content") == (
         f"<job_description>\n{jd}\n</job_description>\n\n<cv>\n{cv}\n</cv>"
     )
+
+
+@pytest.mark.parametrize("persona", Persona)
+@pytest.mark.parametrize("difficulty", Difficulty)
+def test_interviewer_gets_the_chosen_persona_and_difficulty(
+    persona: Persona, difficulty: Difficulty
+) -> None:
+    prompt = system_prompt(persona, difficulty)
+
+    assert render_prompt(f"interview/persona/{persona}") in prompt
+    assert render_prompt(f"interview/difficulty/{difficulty}") in prompt
+    for other in set(Persona) - {persona}:
+        assert render_prompt(f"interview/persona/{other}") not in prompt
+    for other in set(Difficulty) - {difficulty}:
+        assert render_prompt(f"interview/difficulty/{other}") not in prompt
