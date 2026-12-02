@@ -4,6 +4,7 @@ import logging
 
 import streamlit as st
 from openai import OpenAIError
+from openai.types.chat import ChatCompletionMessageParam
 
 from interview_sim.config import ConfigError, load_settings
 from interview_sim.domain.documents import Documents
@@ -16,11 +17,13 @@ from interview_sim.llm.client import (
     stream_messages,
 )
 from interview_sim.prompts.fit_analysis import build_messages
+from interview_sim.prompts.loader import render_prompt
 
 # The models the course allows. The first one is the default.
 MODELS = ["openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"]
 MAX_TOKENS = 4000
 REASONING_EFFORTS = ["low", "medium", "high"]
+MAX_ANSWER_CHARS = 1_500  # ADR 0007
 
 SAMPLE_LABELS = {
     Sample.STRONG: "Strong match",
@@ -54,6 +57,8 @@ def main() -> None:
         st.rerun()
 
     show_result()
+    if "analysis" in st.session_state:
+        show_chat()
 
 
 def show_dev_settings(*, disabled: bool) -> None:
@@ -113,7 +118,7 @@ def start() -> None:
 
 def clear_results() -> None:
     """Forget earlier results, so the page never mixes old and new input."""
-    for key in ("documents", "analysis", "errors"):
+    for key in ("documents", "analysis", "errors", "chat", "chat_errors"):
         st.session_state.pop(key, None)
 
 
@@ -127,27 +132,36 @@ def submit(documents: Documents) -> None:
 
 def analyse(documents: Documents) -> list[str]:
     """Call the model, show the answer as it arrives, and save it. Return any errors."""
+    reply, errors = ask_model(build_messages(documents), "Analysing your fit...")
+    if reply is not None:
+        st.session_state["analysis"] = reply
+    return errors
+
+
+def ask_model(
+    messages: list[ChatCompletionMessageParam], waiting: str
+) -> tuple[Reply | None, list[str]]:
+    """Stream an answer with the developer settings. Return the reply or the errors to show."""
     try:
-        with st.spinner("Analysing your fit..."):
+        with st.spinner(waiting):
             stream = stream_messages(
                 create_client(load_settings()),
-                build_messages(documents),
+                messages,
                 model=st.session_state["model"],
                 max_tokens=st.session_state["max_tokens"],
                 reasoning_effort=st.session_state["reasoning_effort"],
                 verbosity=st.session_state["verbosity"],
             )
             st.write_stream(stream)
-        st.session_state["analysis"] = stream.reply
+        return stream.reply, []
     except ConfigError as error:
-        return [str(error)]
+        return None, [str(error)]
     except EmptyAnswerError:
-        return ["The model returned an empty answer. Please try again."]
+        return None, ["The model returned an empty answer. Please try again."]
     except OpenAIError as error:
         # Log only the type: the details could contain parts of the request.
-        logger.error("Fit analysis failed: %s", type(error).__name__)
-        return ["The model could not be reached or stopped early. Please try again."]
-    return []
+        logger.error("Model call failed: %s", type(error).__name__)
+        return None, ["The model could not be reached or stopped early. Please try again."]
 
 
 def show_result() -> None:
@@ -159,6 +173,76 @@ def show_result() -> None:
         st.markdown(reply.text)
         if reply.finish_reason != "stop":
             st.warning("This answer is incomplete, because the model stopped before the end.")
+
+
+def show_chat() -> None:
+    """Draw the conversation saved in session state and the box for the next answer."""
+    st.header("Mock interview")
+    chat = st.session_state.get("chat", [])
+    for message in chat:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    for error in st.session_state.get("chat_errors", []):
+        st.error(error)
+
+    # pop, like "running": one click or answer causes at most one paid call, even after a failure.
+    pending = st.session_state.pop("reply_pending", False)
+    if not chat and not pending:
+        st.button("Start conversation", key="start_chat", on_click=request_reply)
+    # max_chars is only a hint to the browser. save_answer checks the length again.
+    st.chat_input(
+        "Your answer",
+        key="answer",
+        max_chars=MAX_ANSWER_CHARS,
+        disabled=pending,
+        on_submit=save_answer,
+    )
+    if pending:
+        reply_to_chat()
+        # Draw the page again: the reply moves into the history and the input is enabled.
+        st.rerun()
+
+
+def save_answer() -> None:
+    """Chat input callback: add the answer to the history before the rerun draws it."""
+    text = (st.session_state["answer"] or "").strip()
+    # max_chars only limits the browser, and a forged request can bypass it.
+    if len(text) > MAX_ANSWER_CHARS:
+        st.session_state["chat_errors"] = [
+            f"Your answer is too long: {len(text):,} of at most {MAX_ANSWER_CHARS:,} characters."
+        ]
+    elif text:
+        st.session_state.setdefault("chat", []).append({"role": "user", "content": text})
+        request_reply()
+
+
+def request_reply() -> None:
+    """Callback. The next run asks the interviewer, with the chat input disabled."""
+    st.session_state["reply_pending"] = True
+    st.session_state.pop("chat_errors", None)
+
+
+def reply_to_chat() -> None:
+    """Send the documents and the whole chat (ADR 0007), then save the interviewer's reply."""
+    documents: Documents = st.session_state["documents"]
+    # An empty chat asks for the opening question: the documents are then the only user message.
+    chat: list[ChatCompletionMessageParam] = st.session_state.setdefault("chat", [])
+    # The documents are untrusted, so they go in a user message and never in the system one.
+    messages: list[ChatCompletionMessageParam] = [
+        {"role": "system", "content": render_prompt("interview/system")},
+        {
+            "role": "user",
+            "content": render_prompt(
+                "fit_analysis/user", job_description=documents.job_description, cv=documents.cv
+            ),
+        },
+        *chat,
+    ]
+    with st.chat_message("assistant"):
+        reply, errors = ask_model(messages, "Thinking...")
+    if reply is not None:
+        chat.append({"role": "assistant", "content": reply.text})
+    st.session_state["chat_errors"] = errors
 
 
 # streamlit run executes this file as __main__, so importing it does not draw the page.

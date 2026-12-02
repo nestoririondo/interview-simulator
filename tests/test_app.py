@@ -229,6 +229,146 @@ def test_crash_leaves_the_button_usable_after_a_rerun(model: FakeModel, app: App
     assert model.calls == 1
 
 
+def test_chat_is_hidden_until_the_fit_analysis_is_done(model: FakeModel, app: AppTest) -> None:
+    submit(app, cv="")
+    assert not app.chat_input
+
+
+def answer(app: AppTest, text: str) -> None:
+    app.chat_input(key="answer").set_value(text).run()
+
+
+def test_start_button_asks_for_the_opening_question(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    system, documents = model.messages
+    assert system["role"] == "system" and documents["role"] == "user"
+    assert app.session_state["chat"] == [{"role": "assistant", "content": "Hello"}]
+    assert "start_chat" not in [button.key for button in app.button]
+    assert model.calls == 2
+
+
+def test_start_button_is_shown_only_after_the_analysis(model: FakeModel, app: AppTest) -> None:
+    assert "start_chat" not in [button.key for button in app.button]
+    submit(app)
+    assert app.button(key="start_chat").label == "Start conversation"
+
+
+def test_chat_input_is_disabled_while_the_reply_arrives(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    submit(app)
+    drawn: list[tuple[bool, int]] = []
+
+    def recorder(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def record(*args: object, **kwargs: object) -> object:
+            drawn.append((bool(kwargs["disabled"]), model.calls))
+            return real_widget(*args, **kwargs)
+
+        return record
+
+    monkeypatch.setattr(st, "chat_input", recorder(st.chat_input))
+    app.button(key="start_chat").click().run()
+    assert drawn == [(True, 1), (False, 2)]
+
+
+def test_failed_opening_question_offers_the_button_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.error = OpenAIError("secret")
+    app.button(key="start_chat").click().run()
+    assert "could not be reached" in app.error[0].value
+    assert app.session_state["chat"] == []
+
+    model.error = None
+    app.button(key="start_chat").click().run()
+    assert app.session_state["chat"] == [{"role": "assistant", "content": "Hello"}]
+    assert not app.error
+
+
+def test_each_answer_gets_one_interviewer_reply(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    answer(app, "  First  ")
+    answer(app, "Second")
+    assert app.session_state["chat"] == [
+        {"role": "user", "content": "First"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "Second"},
+        {"role": "assistant", "content": "Hello"},
+    ]
+    assert model.calls == 3
+
+
+def test_interviewer_gets_the_documents_and_the_whole_chat(model: FakeModel, app: AppTest) -> None:
+    submit(app, job_description="J" * MIN_CHARS, cv="C" * MIN_CHARS)
+    answer(app, "First")
+    answer(app, "Second")
+    system, documents, *chat = model.messages
+    assert system["role"] == "system" and "interview" in system["content"]
+    assert documents["role"] == "user"
+    assert "J" * MIN_CHARS in documents["content"] and "C" * MIN_CHARS in documents["content"]
+    assert chat == app.session_state["chat"][:3]
+
+
+def test_too_long_answer_is_refused_without_a_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The browser stops at max_chars, so drop that hint to send what a forged request could.
+    def without_hint(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def draw(*args: object, max_chars: object = None, **kwargs: object) -> object:
+            return real_widget(*args, **kwargs)
+
+        return draw
+
+    monkeypatch.setattr(st, "chat_input", without_hint(st.chat_input))
+    submit(app)
+    answer(app, "x" * 1_501)
+    assert "chat" not in app.session_state
+    assert "1,500" in app.error[0].value
+    assert model.calls == 1
+
+    answer(app, "x" * 1_500)
+    assert len(app.session_state["chat"]) == 2
+    assert not app.error
+
+
+def test_reply_uses_the_dev_settings(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.selectbox(key="model").set_value("anthropic/claude-sonnet-5.5").run()
+    answer(app, "First")
+    assert model.settings["model"] == "anthropic/claude-sonnet-5.5"
+
+
+def test_failed_reply_keeps_the_answer_and_is_not_retried(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.error = OpenAIError("secret")
+    answer(app, "First")
+    assert app.session_state["chat"] == [{"role": "user", "content": "First"}]
+    assert "could not be reached" in app.error[0].value
+    app.run()
+    assert model.calls == 2
+
+
+def test_reruns_do_not_pay_for_a_reply_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    answer(app, "First")
+    app.run()
+    assert model.calls == 2
+    assert [message.markdown[0].value for message in app.chat_message] == ["First", "Hello"]
+
+
+def test_chat_input_has_the_length_hint(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert app.chat_input(key="answer").proto.max_chars == 1_500
+
+
+def test_new_analysis_clears_the_chat(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    answer(app, "First")
+    submit(app)
+    assert "chat" not in app.session_state
+    assert not app.chat_message
+
+
 def load(app: AppTest, sample: Sample) -> None:
     app.selectbox(key="sample").set_value(sample)
     app.button(key="load_sample").click().run()
