@@ -111,3 +111,14 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   own field, so it still needs `extra_body`.
 - The `Verbosity` type and the `VERBOSITIES` list live in the client module, so the type checker
   and the selectbox share one set of values.
+
+## Phase 1 review
+
+Answer in your own words before Phase 2 starts.
+
+1. You click "Analyse fit", then switch the model in the sidebar while the answer streams. What
+   would happen if the sidebar weren't disabled, and after the answer arrives, why do later reruns
+   show it again without a second paid call?
+2. The JD and CV go in the user message, reasoning effort goes in `extra_body`, and verbosity is a
+   normal SDK argument. Give the reason for each, and say what the first choice does not protect
+   against.
