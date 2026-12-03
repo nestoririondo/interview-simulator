@@ -3,10 +3,10 @@ from pathlib import Path
 import pytest
 
 from interview_sim.domain.documents import Documents
-from interview_sim.domain.interview import Difficulty, Persona
+from interview_sim.domain.interview import MAX_QUESTIONS, Difficulty, Persona, TurnKind
 from interview_sim.prompts import loader
 from interview_sim.prompts.fit_analysis import build_messages
-from interview_sim.prompts.interview import system_prompt
+from interview_sim.prompts.interview import closing_message, system_prompt
 from interview_sim.prompts.loader import PROMPTS_DIR, PromptError, render_prompt
 
 VARIANTS = sorted(path.stem for path in (PROMPTS_DIR / "fit_analysis/system").glob("*.md"))
@@ -71,3 +71,17 @@ def test_interviewer_gets_the_chosen_persona_and_difficulty(
         assert render_prompt(f"interview/persona/{other}") not in prompt
     for other in set(Difficulty) - {difficulty}:
         assert render_prompt(f"interview/difficulty/{other}") not in prompt
+
+
+def test_interviewer_is_told_the_rules() -> None:
+    prompt = system_prompt(Persona.FRIENDLY, Difficulty.EASY)
+    assert f"You will ask {MAX_QUESTIONS} questions" in prompt
+    assert "at most one follow-up" in prompt
+    for kind in TurnKind:
+        assert f"- {kind}:" in prompt
+
+
+def test_closing_comes_from_the_app() -> None:
+    message = closing_message()
+    assert message["role"] == "system"
+    assert "The interview is now over" in str(message.get("content"))

@@ -1,7 +1,17 @@
 import pytest
 from pydantic import ValidationError
 
-from interview_sim.domain.interview import Difficulty, InterviewerTurn, Persona, TurnKind
+from interview_sim.domain.interview import (
+    MAX_INTERVIEWER_TURNS,
+    MAX_QUESTIONS,
+    Difficulty,
+    InterviewerTurn,
+    Persona,
+    TurnKind,
+    should_close,
+)
+
+Q, F, R = TurnKind.QUESTION, TurnKind.FOLLOW_UP, TurnKind.REPLY
 
 
 def test_personas_on_offer() -> None:
@@ -52,3 +62,32 @@ def test_schema_is_strict_and_describes_the_kinds() -> None:
     assert "follow_up:" in schema["$defs"]["TurnKind"]["description"]
     # Strict mode refuses a "$ref" with other keys next to it.
     assert schema["properties"]["kind"] == {"$ref": "#/$defs/TurnKind"}
+
+
+def test_limits_match_adr_0007() -> None:
+    assert (MAX_QUESTIONS, MAX_INTERVIEWER_TURNS) == (6, 20)
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        [],  # not started
+        [Q, F, Q, R, Q, Q, F, Q],  # 5 questions: follow-ups and replies don't count
+        [Q] + [R] * 17,  # 18 messages: the next one is not yet the 19th
+    ],
+)
+def test_interview_goes_on(kinds: list[TurnKind]) -> None:
+    assert not should_close(kinds)
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        [Q] * 6,  # the candidate has answered the 6th question
+        [Q, F, Q, F, R, Q, Q, Q, F, Q],  # 6 questions among other turns
+        [Q] + [R] * 18,  # 19 messages: the goodbye will be the 20th
+        [Q] + [F] * 25,  # past the limit, for example after a bug: still closes
+    ],
+)
+def test_interview_closes(kinds: list[TurnKind]) -> None:
+    assert should_close(kinds)
