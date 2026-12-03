@@ -1,6 +1,6 @@
 # 0007. Chat history for the mock interview
 
-**Status:** accepted, 2026-12-02. Decided in slice 2.1.
+**Status:** accepted, 2026-12-02. Decided in slice 2.1. Amended 2026-12-03: cap lowered to 4.
 
 ## Context
 
@@ -103,3 +103,17 @@ safety limit of about 20 turns in total), and don't trim history.
 - The JD and CV stay in a user message, never in the system message (ADR 0004).
 - Cost per interview rises with the model: about 20 times higher on Sonnet 5.5 or Sol.
 - If a later phase removes the cap, trimming has to be reconsidered.
+
+## Amendment, 2026-12-03: cap lowered to 4
+
+The first real interview on Luna (slice 2.4) asked 8 questions before the goodbye: 6 counted
+questions plus 2 follow-ups. That felt long for a demo, and with at most one follow-up per question
+the cap of 6 allows up to 12 questions.
+
+- **Decision:** `MAX_QUESTIONS` is now 4. That still covers the 4 must-haves of the sample job
+  description. Follow-ups and replies still don't count, and the 20-turn safety limit stays.
+- **Progress shown:** a bar above the chat input shows "Question n of 4", so the candidate can see
+  the end coming. It counts only new questions, so it stays on the same number during a follow-up.
+- **Rejected:** counting follow-ups towards the cap. It would make the length exact, but each
+  follow-up would use up a topic, so the interviewer would have a reason to skip them.
+- The cost figures above assume 6 questions, so a typical interview now costs less.

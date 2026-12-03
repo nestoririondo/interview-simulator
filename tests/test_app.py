@@ -10,18 +10,24 @@ from streamlit.testing.v1 import AppTest
 from interview_sim import config
 from interview_sim.config import Settings
 from interview_sim.domain.documents import MIN_CHARS, Documents
-from interview_sim.domain.interview import Difficulty, Persona
+from interview_sim.domain.interview import (
+    MAX_QUESTIONS,
+    Difficulty,
+    InterviewerTurn,
+    Persona,
+    TurnKind,
+)
 from interview_sim.domain.samples import Sample, load_sample
 from interview_sim.llm import client
-from interview_sim.llm.client import EmptyAnswerError, Reply
-from interview_sim.prompts.interview import system_prompt
+from interview_sim.llm.client import EmptyAnswerError, InvalidAnswerError, Reply
+from interview_sim.prompts.interview import closing_message, system_prompt
 
 APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
 VALID = "x" * MIN_CHARS
 
 
 class FakeModel:
-    """Replaces stream_messages. Counts calls, and answers or fails as the test asks."""
+    """Replaces stream_messages and send_structured. Counts calls, and answers or fails."""
 
     def __init__(self) -> None:
         self.calls = 0
@@ -29,6 +35,17 @@ class FakeModel:
         self.settings: dict[str, object] = {}
         self.reply = Reply("Hello", "stop", 1, 1, 0.0)
         self.error: Exception | None = None
+        self.kind = TurnKind.QUESTION
+
+    def send_structured(
+        self, _client: object, messages: object, output: type[InterviewerTurn], **settings: object
+    ) -> InterviewerTurn:
+        self.calls += 1
+        self.messages = messages
+        self.settings = settings
+        if self.error:
+            raise self.error
+        return output(message="Hello", kind=self.kind)
 
     def stream_messages(self, _client: object, messages: object, **settings: object) -> "FakeModel":
         self.calls += 1
@@ -47,6 +64,7 @@ class FakeModel:
 def model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
     fake = FakeModel()
     monkeypatch.setattr(client, "stream_messages", fake.stream_messages)
+    monkeypatch.setattr(client, "send_structured", fake.send_structured)
     monkeypatch.setattr(config, "load_settings", lambda: Settings("fake"))
     return fake
 
@@ -407,8 +425,89 @@ def test_new_analysis_clears_the_chat(model: FakeModel, app: AppTest) -> None:
     submit(app)
     answer(app, "First")
     submit(app)
-    assert "chat" not in app.session_state
+    assert "chat" not in app.session_state and "turn_kinds" not in app.session_state
     assert not app.chat_message
+
+
+def test_each_reply_kind_is_kept_apart_from_the_chat(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    model.kind = TurnKind.FOLLOW_UP
+    answer(app, "First")
+    assert app.session_state["turn_kinds"] == [TurnKind.QUESTION, TurnKind.FOLLOW_UP]
+    assert all(set(message) == {"role", "content"} for message in app.session_state["chat"])
+
+
+def interview_until_the_end(model: FakeModel, app: AppTest) -> None:
+    """The opening question, then one answer per question: the last gets the goodbye."""
+    submit(app)
+    app.button(key="start_chat").click().run()
+    for number in range(1, MAX_QUESTIONS + 1):
+        answer(app, f"Answer {number}")
+
+
+def test_interview_closes_after_the_sixth_answer(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    assert model.messages[-1] == closing_message()
+    assert model.messages[-2] == {"role": "user", "content": f"Answer {MAX_QUESTIONS}"}
+    assert app.session_state["over"] is True
+    assert "The interview is over" in app.info[0].value
+    box = app.chat_input(key="answer")
+    assert box.disabled and box.placeholder == "The interview is over"
+
+
+def test_only_the_last_call_gets_the_closing(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    for number in range(1, MAX_QUESTIONS):
+        answer(app, f"Answer {number}")
+        assert closing_message() not in model.messages
+    assert not app.info
+
+
+def test_follow_ups_and_replies_do_not_end_the_interview(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    model.kind = TurnKind.FOLLOW_UP
+    for number in range(1, MAX_QUESTIONS + 3):
+        answer(app, f"Answer {number}")
+    assert "over" not in app.session_state or not app.session_state["over"]
+    assert closing_message() not in model.messages
+
+
+def test_no_answers_after_the_end(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    interview_until_the_end(model, app)
+    calls = model.calls
+    chat = list(app.session_state["chat"])
+
+    # A forged request can send an answer despite the disabled input, so draw it enabled.
+    def enabled(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def draw(*args: object, disabled: object = None, **kwargs: object) -> object:
+            return real_widget(*args, **kwargs)
+
+        return draw
+
+    monkeypatch.setattr(st, "chat_input", enabled(st.chat_input))
+    app.run()
+    answer(app, "One more thing")
+    assert model.calls == calls
+    assert app.session_state["chat"] == chat
+
+
+def test_invalid_answer_offers_to_try_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.error = InvalidAnswerError("did not match InterviewerTurn")
+    answer(app, "First")
+    assert "not in the expected format" in app.error[0].value
+    assert app.session_state["chat"] == [{"role": "user", "content": "First"}]
+
+    model.error = None
+    app.button(key="retry").click().run()
+    assert app.session_state["chat"][-1] == {"role": "assistant", "content": "Hello"}
+    assert not app.error
+    assert "retry" not in [button.key for button in app.button]
 
 
 def load(app: AppTest, sample: Sample) -> None:
@@ -487,3 +586,21 @@ def test_unknown_sample_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     app = AppTest.from_file(str(APP_FILE), default_timeout=20).run()
     app.button(key="load_sample").click().run()
     assert "not a valid Sample" in app.exception[0].message
+
+
+def test_progress_counts_only_new_questions(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert not app.get("progress")
+    app.button(key="start_chat").click().run()
+    assert app.get("progress")[0].proto.text == f"Question 1 of {MAX_QUESTIONS}"
+    model.kind = TurnKind.FOLLOW_UP
+    answer(app, "First")
+    assert app.get("progress")[0].proto.text == f"Question 1 of {MAX_QUESTIONS}"
+    model.kind = TurnKind.QUESTION
+    answer(app, "Second")
+    assert app.get("progress")[0].proto.text == f"Question 2 of {MAX_QUESTIONS}"
+
+
+def test_progress_gives_way_to_the_end_notice(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    assert not app.get("progress")

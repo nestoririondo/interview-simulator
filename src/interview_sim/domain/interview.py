@@ -21,7 +21,7 @@ class Difficulty(StrEnum):
     SADISTIC = "sadistic"
 
 
-MAX_QUESTIONS = 6  # ADR 0007
+MAX_QUESTIONS = 4  # ADR 0007, lowered from 6 after the first real run
 # Safety limit on all interviewer messages, the goodbye included, because follow-ups and replies
 # don't count as questions and could otherwise go on for ever (ADR 0007).
 MAX_INTERVIEWER_TURNS = 20
@@ -31,7 +31,7 @@ MAX_INTERVIEWER_TURNS = 20
 # descriptions into it, so those are written for the model. Notes for developers go in comments.
 
 
-# Only QUESTION counts towards the cap of 6 questions (ADR 0007).
+# Only QUESTION counts towards MAX_QUESTIONS (ADR 0007).
 class TurnKind(StrEnum):
     """question: a new interview question on a new topic.
     follow_up: a question about the candidate's last answer.
@@ -61,6 +61,10 @@ def should_close(kinds: Sequence[TurnKind]) -> bool:
     `kinds` has one entry per interviewer message so far, oldest first.
     """
     # The code counts, not the model, so the end doesn't depend on the model obeying the prompt.
-    questions = kinds.count(TurnKind.QUESTION)
     # The goodbye itself is a turn, so it has to fit within the safety limit.
-    return questions >= MAX_QUESTIONS or len(kinds) >= MAX_INTERVIEWER_TURNS - 1
+    return questions_asked(kinds) >= MAX_QUESTIONS or len(kinds) >= MAX_INTERVIEWER_TURNS - 1
+
+
+def questions_asked(kinds: Sequence[TurnKind]) -> int:
+    """How many of the interviewer's messages were new questions. Follow-ups and replies aren't."""
+    return kinds.count(TurnKind.QUESTION)

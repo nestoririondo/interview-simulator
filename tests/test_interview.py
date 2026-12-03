@@ -8,6 +8,7 @@ from interview_sim.domain.interview import (
     InterviewerTurn,
     Persona,
     TurnKind,
+    questions_asked,
     should_close,
 )
 
@@ -65,14 +66,14 @@ def test_schema_is_strict_and_describes_the_kinds() -> None:
 
 
 def test_limits_match_adr_0007() -> None:
-    assert (MAX_QUESTIONS, MAX_INTERVIEWER_TURNS) == (6, 20)
+    assert (MAX_QUESTIONS, MAX_INTERVIEWER_TURNS) == (4, 20)
 
 
 @pytest.mark.parametrize(
     "kinds",
     [
         [],  # not started
-        [Q, F, Q, R, Q, Q, F, Q],  # 5 questions: follow-ups and replies don't count
+        [Q, F, R] * (MAX_QUESTIONS - 1),  # one question short: follow-ups and replies don't count
         [Q] + [R] * 17,  # 18 messages: the next one is not yet the 19th
     ],
 )
@@ -83,11 +84,16 @@ def test_interview_goes_on(kinds: list[TurnKind]) -> None:
 @pytest.mark.parametrize(
     "kinds",
     [
-        [Q] * 6,  # the candidate has answered the 6th question
-        [Q, F, Q, F, R, Q, Q, Q, F, Q],  # 6 questions among other turns
+        [Q] * MAX_QUESTIONS,  # the candidate has answered the last question
+        [Q, F, R] * MAX_QUESTIONS,  # all questions asked, among other turns
         [Q] + [R] * 18,  # 19 messages: the goodbye will be the 20th
         [Q] + [F] * 25,  # past the limit, for example after a bug: still closes
     ],
 )
 def test_interview_closes(kinds: list[TurnKind]) -> None:
     assert should_close(kinds)
+
+
+def test_only_new_questions_are_counted() -> None:
+    assert questions_asked([]) == 0
+    assert questions_asked([Q, F, R, Q, F, R]) == 2
