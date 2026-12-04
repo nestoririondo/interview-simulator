@@ -12,10 +12,13 @@ SPEAKERS = {"assistant": "Interviewer", "user": "Candidate"}
 
 
 def build_messages(
-    documents: Documents, chat: Sequence[ChatCompletionMessageParam]
+    documents: Documents, chat: Sequence[ChatCompletionMessageParam], *, canary: str
 ) -> list[ChatCompletionMessageParam]:
     """A new conversation, not the interviewer's: the assessor must not take on the persona."""
-    system = f"{render_prompt('scorecard/system')}\n\n{render_prompt('security/defensive_rules')}"
+    system = (
+        f"{render_prompt('scorecard/system')}\n\n"
+        f"{render_prompt('security/defensive_rules', canary=canary)}"
+    )
     user = render_prompt(
         "scorecard/user",
         job_description=escape_tag("job_description", documents.job_description),

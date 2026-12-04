@@ -71,6 +71,14 @@ whenever a new concept enters the app.
   *fail closed* stops the request and asks the user to retry; *fail open* lets it through
   unchecked. Security checks normally fail closed: an attacker should not win by making the check
   crash. The cost is that an outage of the cheap model also blocks legitimate users.
+- **Output checks & prompt canaries (Layer 3 — Slice 3.3a):** Deterministic code checks run on what
+  the model *returns* — free, instant, and no extra LLM call. A **prompt canary** is a secret random
+  string loaded from the environment (`PROMPT_CANARY`, never committed to a public repo) and hidden
+  in the system prompt. If an injection tricks the model into quoting its system instructions
+  verbatim, the canary appears in the reply; code withholds the reply (`"This reply was withheld."`)
+  and logs only the event kind (`canary_leak`, never the canary or CV PII). In production, that
+  warning feeds an alarm (Sentry/Datadog/Slack), captures the input in a separate access-controlled,
+  PII-redacted audit store for forensics, and triggers canary rotation.
 - **Server-side validation:** Browser limits (`max_chars`, disabled inputs) are UX hints only —
   re-validate length, enum values, and state server-side so forged requests can't bypass them.
 
@@ -308,3 +316,23 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   modules have live bindings, which is why `vi.mock()` works differently.
 - 182 tests pass (`ruff`, `pyright`, `pytest`). Checked in a real run on Luna: injection blocked in
   the CV and in a chat answer, with a polite reason, and `max_tokens=200` was enough.
+
+## 3.3a Output checks: prompt canary
+
+- ADR 0009: deterministic output checks run on every reply (fit analysis, interviewer turn, and
+  scorecard) with zero extra LLM latency or cost. `PROMPT_CANARY` is loaded from `.env` via
+  `load_canary()` (min 12 chars, raises `ConfigError` if missing/short so the check can't fail open
+  silently) and injected into `prompts/security/defensive_rules.md` via `$canary`.
+- `security/output.py`: `check_output(text, canary=...)` (used by fit analysis and chat) and
+  `check_scorecard(scorecard, canary=...)` (checks `verdict`, `strengths`, `improvements` together)
+  do a case-insensitive check, log only `canary_leak` (never the canary or reply PII), and replace
+  leaked text with `"This reply was withheld."`.
+- `app.py` checks `load_canary()` before calling the guard so missing config never wastes a paid
+  call, uses `dataclasses.replace` for the frozen `Reply` after streaming ends, and checks
+  interviewer/scorecard outputs before saving or rendering.
+- Production note recorded in ADR 0009: alert on `canary_leak`, capture forensics only in a
+  separate access-controlled PII-redacted store, and rotate `PROMPT_CANARY` after a real leak.
+- 200 tests pass (`ruff`, `pyright`, `pytest`). Python seen here: `dataclasses.replace(obj, ...)`
+  (immutable copy-with-update, like `{ ...obj, ... }`), `any(...)` (like `.some(...)`), and pytest's
+  `caplog` fixture (like `vi.spyOn(logger, "warn")`). Not yet checked in a real run with a local
+  `PROMPT_CANARY`.

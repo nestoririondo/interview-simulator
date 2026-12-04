@@ -10,7 +10,7 @@ from interview_sim.prompts.loader import render_prompt
 from interview_sim.security.delimiters import escape_tag, wrap_untrusted
 
 
-def system_prompt(persona: Persona, difficulty: Difficulty) -> str:
+def system_prompt(persona: Persona, difficulty: Difficulty, *, canary: str) -> str:
     prompt = render_prompt(
         "interview/system",
         # From the domain constant, so the prompt and the code that counts can't disagree.
@@ -18,7 +18,7 @@ def system_prompt(persona: Persona, difficulty: Difficulty) -> str:
         persona=render_prompt(f"interview/persona/{persona}"),
         difficulty=render_prompt(f"interview/difficulty/{difficulty}"),
     )
-    return f"{prompt}\n\n{render_prompt('security/defensive_rules')}"
+    return f"{prompt}\n\n{render_prompt('security/defensive_rules', canary=canary)}"
 
 
 def closing_message() -> ChatCompletionMessageParam:
@@ -34,6 +34,7 @@ def build_messages(
     persona: Persona,
     difficulty: Difficulty,
     *,
+    canary: str,
     closing: bool = False,
 ) -> list[ChatCompletionMessageParam]:
     """Assemble the interviewer call with escaped documents and wrapped candidate replies."""
@@ -47,7 +48,7 @@ def build_messages(
         ),
     }
     return [
-        {"role": "system", "content": system_prompt(persona, difficulty)},
+        {"role": "system", "content": system_prompt(persona, difficulty, canary=canary)},
         docs_message,
         *(wrap_turn(message) for message in chat),
         # After the whole chat, so it is the last thing the model reads.

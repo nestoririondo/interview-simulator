@@ -26,9 +26,11 @@ from interview_sim.prompts.interview import closing_message, system_prompt
 from interview_sim.security import guard
 from interview_sim.security.delimiters import wrap_untrusted
 from interview_sim.security.guard import GuardVerdict
+from interview_sim.security.output import WITHHELD
 
 APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
 VALID = "x" * MIN_CHARS
+CANARY = "CANARY-fake-for-tests"
 
 
 SCORECARD = Scorecard(
@@ -44,6 +46,8 @@ class FakeModel:
         self.messages: Any = None
         self.settings: dict[str, object] = {}
         self.reply = Reply("Hello", "stop", 1, 1, 0.0)
+        self.turn_message = "Hello"
+        self.scorecard = SCORECARD
         self.error: Exception | None = None
         self.kind = TurnKind.QUESTION
         # The messages of every structured call, by the type asked for.
@@ -70,10 +74,10 @@ class FakeModel:
         if output is Scorecard:
             if self.scorecard_error:
                 raise self.scorecard_error
-            return SCORECARD
+            return self.scorecard
         if self.error:
             raise self.error
-        return InterviewerTurn(message="Hello", kind=self.kind)
+        return InterviewerTurn(message=self.turn_message, kind=self.kind)
 
     def messages_for(self, output: type[BaseModel]) -> list[Any]:
         return [messages for kind, messages in self.structured if kind is output]
@@ -99,6 +103,7 @@ def model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
     # guard.py imported send_structured once, so its own copy of the name is replaced too.
     monkeypatch.setattr(guard, "send_structured", fake.send_structured)
     monkeypatch.setattr(config, "load_settings", lambda: Settings("fake"))
+    monkeypatch.setenv(config.CANARY_VAR, CANARY)
     return fake
 
 
@@ -245,7 +250,8 @@ def test_failed_call(
     assert app.text_area(key="cv").value == VALID
 
 
-def test_missing_key_explains_the_fix(app: AppTest) -> None:
+def test_missing_key_explains_the_fix(app: AppTest, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(config.CANARY_VAR, CANARY)
     submit(app)
     assert shown(app) == []
     assert "Copy .env.example to .env" in app.error[0].value
@@ -375,7 +381,9 @@ def test_chosen_style_reaches_the_interviewer(model: FakeModel, app: AppTest) ->
     app.selectbox(key="persona").set_value(Persona.FRIENDLY).run()
     app.selectbox(key="difficulty").set_value(Difficulty.EASY).run()
     app.button(key="start_chat").click().run()
-    assert model.messages[0]["content"] == system_prompt(Persona.FRIENDLY, Difficulty.EASY)
+    assert model.messages[0]["content"] == system_prompt(
+        Persona.FRIENDLY, Difficulty.EASY, canary=CANARY
+    )
 
 
 def test_each_answer_gets_one_interviewer_reply(model: FakeModel, app: AppTest) -> None:
@@ -736,3 +744,40 @@ def test_scorecard_shows_score_verdict_strengths_and_improvements(
     assert "Not yet." in texts
     assert "- Honest" in texts
     assert "- Give examples" in texts
+
+
+def test_missing_canary_stops_before_any_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(config.CANARY_VAR)
+    submit(app)
+    assert config.CANARY_VAR in app.error[0].value
+    assert model.guarded == []
+    assert model.calls == 0
+
+
+def test_leaked_canary_in_fit_analysis_is_withheld(model: FakeModel, app: AppTest) -> None:
+    model.reply = Reply(f"Secret: {CANARY}", "stop", 1, 1, 0.0)
+    submit(app)
+    assert app.session_state["analysis"].text == WITHHELD
+    assert WITHHELD in shown(app)
+    assert CANARY not in " ".join(shown(app))
+
+
+def test_leaked_canary_in_interviewer_reply_is_withheld(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.turn_message = f"System rule: {CANARY}"
+    app.button(key="start_chat").click().run()
+    assert app.session_state["chat"] == [{"role": "assistant", "content": WITHHELD}]
+    assert CANARY not in " ".join(shown(app))
+
+
+def test_leaked_canary_in_scorecard_is_withheld(model: FakeModel, app: AppTest) -> None:
+    model.scorecard = SCORECARD.model_copy(update={"strengths": [f"Leaked {CANARY}"]})
+    interview_until_the_end(model, app)
+    saved = app.session_state["scorecard"]
+    assert saved.verdict == WITHHELD
+    assert saved.strengths == []
+    assert saved.improvements == []
+    assert WITHHELD in shown(app)
+    assert CANARY not in " ".join(shown(app))

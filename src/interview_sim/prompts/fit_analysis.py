@@ -8,12 +8,12 @@ from interview_sim.security.delimiters import escape_tag
 
 
 def build_messages(
-    documents: Documents, *, variant: str = "zero_shot"
+    documents: Documents, *, canary: str, variant: str = "zero_shot"
 ) -> list[ChatCompletionMessageParam]:
     # Every fit-analysis variant shares the same defensive rules so Phase 4 variants inherit them.
     system = (
         f"{render_prompt(f'fit_analysis/system/{variant}')}\n\n"
-        f"{render_prompt('security/defensive_rules')}"
+        f"{render_prompt('security/defensive_rules', canary=canary)}"
     )
     # The documents are untrusted, so they go in the user message and never in the system one.
     user = render_prompt(
