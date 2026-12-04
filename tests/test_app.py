@@ -5,6 +5,7 @@ from typing import Any, Literal
 import pytest
 import streamlit as st
 from openai import OpenAIError
+from pydantic import BaseModel
 from streamlit.testing.v1 import AppTest
 
 from interview_sim import config
@@ -18,12 +19,18 @@ from interview_sim.domain.interview import (
     TurnKind,
 )
 from interview_sim.domain.samples import Sample, load_sample
+from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm import client
 from interview_sim.llm.client import EmptyAnswerError, InvalidAnswerError, Reply
 from interview_sim.prompts.interview import closing_message, system_prompt
 
 APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
 VALID = "x" * MIN_CHARS
+
+
+SCORECARD = Scorecard(
+    score=3, verdict="Not yet.", strengths=["Honest"], improvements=["Give examples"]
+)
 
 
 class FakeModel:
@@ -36,16 +43,27 @@ class FakeModel:
         self.reply = Reply("Hello", "stop", 1, 1, 0.0)
         self.error: Exception | None = None
         self.kind = TurnKind.QUESTION
+        # The messages of every structured call, by the type asked for.
+        self.structured: list[tuple[type[BaseModel], Any]] = []
+        self.scorecard_error: Exception | None = None
 
     def send_structured(
-        self, _client: object, messages: object, output: type[InterviewerTurn], **settings: object
-    ) -> InterviewerTurn:
+        self, _client: object, messages: object, output: type[BaseModel], **settings: object
+    ) -> BaseModel:
         self.calls += 1
         self.messages = messages
         self.settings = settings
+        self.structured.append((output, messages))
+        if output is Scorecard:
+            if self.scorecard_error:
+                raise self.scorecard_error
+            return SCORECARD
         if self.error:
             raise self.error
-        return output(message="Hello", kind=self.kind)
+        return InterviewerTurn(message="Hello", kind=self.kind)
+
+    def messages_for(self, output: type[BaseModel]) -> list[Any]:
+        return [messages for kind, messages in self.structured if kind is output]
 
     def stream_messages(self, _client: object, messages: object, **settings: object) -> "FakeModel":
         self.calls += 1
@@ -446,10 +464,11 @@ def interview_until_the_end(model: FakeModel, app: AppTest) -> None:
         answer(app, f"Answer {number}")
 
 
-def test_interview_closes_after_the_sixth_answer(model: FakeModel, app: AppTest) -> None:
+def test_interview_closes_after_the_last_answer(model: FakeModel, app: AppTest) -> None:
     interview_until_the_end(model, app)
-    assert model.messages[-1] == closing_message()
-    assert model.messages[-2] == {"role": "user", "content": f"Answer {MAX_QUESTIONS}"}
+    goodbye = model.messages_for(InterviewerTurn)[-1]
+    assert goodbye[-1] == closing_message()
+    assert goodbye[-2] == {"role": "user", "content": f"Answer {MAX_QUESTIONS}"}
     assert app.session_state["over"] is True
     assert "The interview is over" in app.info[0].value
     box = app.chat_input(key="answer")
@@ -604,3 +623,58 @@ def test_progress_counts_only_new_questions(model: FakeModel, app: AppTest) -> N
 def test_progress_gives_way_to_the_end_notice(model: FakeModel, app: AppTest) -> None:
     interview_until_the_end(model, app)
     assert not app.get("progress")
+
+
+def test_scorecard_is_asked_for_once_after_the_goodbye(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    calls = model.calls
+    app.run()
+    assert model.calls == calls  # reruns don't pay again
+    [messages] = model.messages_for(Scorecard)
+    system, user = messages
+    assert "neutral interview assessor" in system["content"]
+    assert f"Candidate: Answer {MAX_QUESTIONS}" in user["content"]
+    assert app.session_state["scorecard"] == SCORECARD
+
+
+def test_no_scorecard_before_the_end(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    answer(app, "First")
+    assert model.messages_for(Scorecard) == []
+    assert "Scorecard" not in [header.value for header in app.header]
+
+
+def test_failed_scorecard_offers_to_try_again(model: FakeModel, app: AppTest) -> None:
+    model.scorecard_error = InvalidAnswerError("did not match Scorecard")
+    interview_until_the_end(model, app)
+    assert "not in the expected format" in app.error[0].value
+    assert "scorecard" not in app.session_state
+    app.run()
+    assert len(model.messages_for(Scorecard)) == 1  # a failure is not retried by itself
+
+    model.scorecard_error = None
+    app.button(key="retry_scorecard").click().run()
+    assert app.session_state["scorecard"] == SCORECARD
+    assert not app.error
+    assert "retry_scorecard" not in [button.key for button in app.button]
+
+
+def test_new_analysis_forgets_the_scorecard(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    submit(app)
+    assert "scorecard" not in app.session_state
+    assert "Scorecard" not in [header.value for header in app.header]
+
+
+def test_scorecard_shows_score_verdict_strengths_and_improvements(
+    model: FakeModel, app: AppTest
+) -> None:
+    interview_until_the_end(model, app)
+    assert app.metric[0].label == "Score"
+    assert app.metric[0].value == "3 / 10"
+    assert [subheader.value for subheader in app.subheader] == ["Strengths", "Improvements"]
+    texts = [block.value for block in app.markdown]
+    assert "Not yet." in texts
+    assert "- Honest" in texts
+    assert "- Give examples" in texts

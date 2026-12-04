@@ -27,10 +27,11 @@ refined when that phase starts.
 - [x] 2.1 ADR on chat history: stateless API, turn cap, whether to trim
 - [x] 2.2 Message history in `session_state` and chat UI
 - [x] 2.3 Interviewer prompt: persona (friendly, blunt, unhinged) and difficulty (easy, tough, sadistic)
-- [ ] 2.4 One question at a time, follow-ups, end of interview
-- [ ] 2.5 Scorecard as validated JSON, rendered in the UI
-- [ ] 2.6 Fit analysis as the second JSON output. Decide how the text variants from 4.1 stay
-      comparable with it.
+- [x] 2.4 One question at a time, follow-ups, end of interview
+- [x] 2.5 Minimal scorecard as validated JSON after the goodbye: overall score, verdict, strengths
+      and improvements
+- ~~2.6 Fit analysis as JSON~~: dropped on 2026-12-03. The interviewer turn and the scorecard are
+  already two JSON outputs, and the fit analysis stays streamed text. Possible extra in Phase 5.
 
 ## Phase 3: Security (1.5h)
 
@@ -77,8 +78,9 @@ Full marks need at least 2 medium and 1 hard.
 | Input validation and LLM checks (easy 3) | Easy | 1, 3 |
 | Tune a model setting and compare outputs (easy 8) | Easy | 4 |
 | Model settings as sliders/fields (medium 1) | Medium | 1 |
-| Two structured JSON outputs (medium 2) | Medium | 2 |
+| Two structured JSON outputs: interviewer turn and scorecard (medium 2) | Medium | 2 |
 | Cost of the prompt (medium 3) | Medium | 4 |
+| Choice of LLMs from OpenAI and Anthropic (medium 7) | Medium | 1 |
 | Jailbreak experiment in Excel (medium 5) | Medium | 3 |
 | Security guard, dev settings kept separate (medium 9) | Medium | 1, 3 |
 | Full chatbot (hard 1) | Hard | 2 |

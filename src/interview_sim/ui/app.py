@@ -6,6 +6,7 @@ from typing import TypedDict
 import streamlit as st
 from openai import OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
+from pydantic import BaseModel
 
 from interview_sim.config import ConfigError, load_settings
 from interview_sim.domain.documents import Documents
@@ -19,6 +20,7 @@ from interview_sim.domain.interview import (
     should_close,
 )
 from interview_sim.domain.samples import Sample, load_sample
+from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm.client import (
     VERBOSITIES,
     EmptyAnswerError,
@@ -32,6 +34,7 @@ from interview_sim.llm.client import (
 from interview_sim.prompts.fit_analysis import build_messages
 from interview_sim.prompts.interview import closing_message, system_prompt
 from interview_sim.prompts.loader import render_prompt
+from interview_sim.prompts.scorecard import build_messages as scorecard_messages
 
 # The models the course allows. The first one is the default.
 MODELS = ["openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"]
@@ -82,6 +85,8 @@ def main() -> None:
     show_result()
     if "analysis" in st.session_state:
         show_chat()
+        if st.session_state.get("over", False):
+            show_scorecard()
 
 
 def show_dev_settings(*, disabled: bool) -> None:
@@ -141,7 +146,16 @@ def start() -> None:
 
 def clear_results() -> None:
     """Forget earlier results, so the page never mixes old and new input."""
-    for key in ("documents", "analysis", "errors", "chat", "chat_errors", "turn_kinds", "over"):
+    for key in (
+        "documents",
+        "analysis",
+        "errors",
+        "chat",
+        "chat_errors",
+        "turn_kinds",
+        "over",
+        *SCORECARD_KEYS,
+    ):
         st.session_state.pop(key, None)
 
 
@@ -174,14 +188,14 @@ def ask_model(
         return None, [explain(error)]
 
 
-def ask_interviewer(
-    messages: list[ChatCompletionMessageParam],
-) -> tuple[InterviewerTurn | None, list[str]]:
-    """Get the interviewer's next message as checked JSON. Not streamed: JSON is shown whole."""
+def ask_structured[T: BaseModel](
+    messages: list[ChatCompletionMessageParam], output: type[T], waiting: str
+) -> tuple[T | None, list[str]]:
+    """Get an answer as checked JSON, or the errors to show. Not streamed: JSON is shown whole."""
     try:
-        with st.spinner("Thinking..."):
+        with st.spinner(waiting):
             client = create_client(load_settings())
-            return send_structured(client, messages, InterviewerTurn, **dev_settings()), []
+            return send_structured(client, messages, output, **dev_settings()), []
     except MODEL_ERRORS as error:
         return None, [explain(error)]
 
@@ -336,7 +350,7 @@ def reply_to_chat() -> None:
         *([closing_message()] if closing else []),
     ]
     with st.chat_message("assistant"):
-        turn, errors = ask_interviewer(messages)
+        turn, errors = ask_structured(messages, InterviewerTurn, "Thinking...")
         if turn is not None:
             st.markdown(turn.message)
     if turn is not None:
@@ -344,7 +358,60 @@ def reply_to_chat() -> None:
         chat.append({"role": "assistant", "content": turn.message})
         kinds.append(turn.kind)
         st.session_state["over"] = closing
+        # The goodbye is saved, so the next run asks for the scorecard (ADR 0007).
+        st.session_state["scorecard_pending"] = closing
     st.session_state["chat_errors"] = errors
+
+
+SCORECARD_KEYS = ("scorecard", "scorecard_errors", "scorecard_pending")
+
+
+def show_scorecard() -> None:
+    """After the goodbye: ask a neutral assessor for the scorecard once, then show it."""
+    st.header("Scorecard")
+    # pop, like "reply_pending": at most one paid call per goodbye or per click on Try again.
+    if st.session_state.pop("scorecard_pending", False):
+        score_interview()
+        st.rerun()
+    for error in st.session_state.get("scorecard_errors", []):
+        st.error(error)
+    scorecard: Scorecard | None = st.session_state.get("scorecard")
+    if scorecard is None:
+        st.button("Try again", key="retry_scorecard", on_click=request_scorecard)
+        return
+    render_scorecard(scorecard)
+
+
+def render_scorecard(scorecard: Scorecard) -> None:
+    """Draw the validated scorecard: score, verdict, strengths and improvements."""
+    st.metric("Score", f"{scorecard.score} / 10")
+    st.markdown(scorecard.verdict)
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Strengths")
+        st.markdown(bullet_list(scorecard.strengths))
+    with right:
+        st.subheader("Improvements")
+        st.markdown(bullet_list(scorecard.improvements))
+
+
+def bullet_list(items: list[str]) -> str:
+    return "\n".join(f"- {item}" for item in items)
+
+
+def request_scorecard() -> None:
+    """Callback. The next run asks for the scorecard again."""
+    st.session_state["scorecard_pending"] = True
+    st.session_state.pop("scorecard_errors", None)
+
+
+def score_interview() -> None:
+    """A new conversation with the assessor, not the interviewer's (prompts/scorecard)."""
+    messages = scorecard_messages(st.session_state["documents"], st.session_state["chat"])
+    scorecard, errors = ask_structured(messages, Scorecard, "Writing your scorecard...")
+    if scorecard is not None:
+        st.session_state["scorecard"] = scorecard
+    st.session_state["scorecard_errors"] = errors
 
 
 # streamlit run executes this file as __main__, so importing it does not draw the page.
