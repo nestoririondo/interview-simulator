@@ -39,6 +39,9 @@ whenever a new concept enters the app.
 - **Code controls invariants, not prompts:** Never rely on the LLM alone to count turns or obey
   limits. Have the model emit structured metadata (`kind`), then enforce caps and stopping rules in
   deterministic code (`should_close`).
+- **Ask the model for as little as possible:** Anything you can compute from another field should
+  be derived in code, not generated. The guard returns only `category`; `allowed` is a property
+  worked out from it, so the model can't answer the contradictory "allowed + prompt_injection".
 
 ### 4. Multi-turn conversations & independent agents
 - **Separate context for independent tasks ("fresh judge"):** When assessing an interview, do **not**
@@ -60,7 +63,14 @@ whenever a new concept enters the app.
 - **Input guard / classifier (Layer 1 — Slice 3.2):** Put a cheap, single-purpose classifier model
   in front of the main LLM to catch attacks and off-topic inputs *before* paying for or exposing the
   main model. Trade-off: adds one small extra round-trip on valid requests in exchange for stopping
-  bad requests early and decoupling security cost from the main model choice.
+  bad requests early and decoupling security cost from the main model choice. Here: Luna pinned at
+  low reasoning, whatever the sidebar says, returning `category` = `ok` / `off_topic` /
+  `prompt_injection` plus a polite `reason`. A blocked chat answer is removed from the history, so
+  neither the interviewer nor the scorecard ever sees it.
+- **Fail closed vs. fail open:** When a safety check itself breaks (network error, bad JSON),
+  *fail closed* stops the request and asks the user to retry; *fail open* lets it through
+  unchecked. Security checks normally fail closed: an attacker should not win by making the check
+  crash. The cost is that an outage of the cheap model also blocks legitimate users.
 - **Server-side validation:** Browser limits (`max_chars`, disabled inputs) are UX hints only —
   re-validate length, enum values, and state server-side so forged requests can't bypass them.
 
@@ -281,3 +291,20 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   bubbles stay clean).
 - 170 tests pass (`ruff`, `pyright`, `pytest`). Not yet checked in a real run: live off-topic and
   prompt-injection attempts against the models.
+
+## 3.2 Input guard before the main call
+
+- ADR 0008: a cheap classifier call runs before the fit analysis (JD + CV together) and before every
+  interviewer reply (the latest answer). It always uses Luna at low reasoning and fails closed. The
+  scorecard is not re-checked, because every input it sees has already passed.
+- `security/guard.py`: `GuardVerdict` (a `Literal` category ≈ a TS string union, plus a `@property`
+  for `allowed` ≈ a TS getter) and `check_input`, a thin wrapper that fixes the model settings and
+  reuses `send_structured`. `app.py`'s `guard()` returns `(verdict | None, errors)` like
+  `ask_structured`, so the three outcomes stay apart: allowed, blocked, guard failed.
+- Cost: every typed input now makes two calls in a row (guard, then main model), and a blocked
+  input makes only one. Running both in parallel would hide the delay at the same cost.
+- Testing trap: `from x import f` copies the name at import time, so patching `x.f` does not reach a
+  module that already imported it. Patch the name where it is used (`guard.send_structured`). ES
+  modules have live bindings, which is why `vi.mock()` works differently.
+- 182 tests pass (`ruff`, `pyright`, `pytest`). Checked in a real run on Luna: injection blocked in
+  the CV and in a chat answer, with a polite reason, and `max_tokens=200` was enough.

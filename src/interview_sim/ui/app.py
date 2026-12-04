@@ -34,6 +34,7 @@ from interview_sim.llm.client import (
 from interview_sim.prompts.fit_analysis import build_messages
 from interview_sim.prompts.interview import build_messages as interview_messages
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
+from interview_sim.security.guard import GuardVerdict, check_input
 
 # The models the course allows. The first one is the default.
 MODELS = ["openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"]
@@ -168,10 +169,32 @@ def submit(documents: Documents) -> None:
 
 def analyse(documents: Documents) -> list[str]:
     """Call the model, show the answer as it arrives, and save it. Return any errors."""
+    # The guard sees both documents at once, labelled so it knows which part is which.
+    verdict, errors = guard(f"Job description:\n{documents.job_description}\n\nCV:\n{documents.cv}")
+    if verdict is None or not verdict.allowed:
+        return errors
     reply, errors = ask_model(build_messages(documents), "Analysing your fit...")
     if reply is not None:
         st.session_state["analysis"] = reply
     return errors
+
+
+def guard(text: str) -> tuple[GuardVerdict | None, list[str]]:
+    """Check untrusted input before the main call (ADR 0008).
+
+    Returns the verdict, or None if the guard itself failed. A blocked verdict comes with its
+    reason as the error to show; a failed guard comes with the explained error (fail closed).
+    """
+    try:
+        with st.spinner("Checking your input..."):
+            verdict = check_input(create_client(load_settings()), text)
+    except MODEL_ERRORS as error:
+        return None, [explain(error)]
+    if verdict.allowed:
+        return verdict, []
+    # Only the category is logged: the input itself may hold personal data.
+    logger.warning("Input blocked by the guard: %s", verdict.category)
+    return verdict, [f"Not sent: {verdict.reason}"]
 
 
 def ask_model(
@@ -334,6 +357,15 @@ def reply_to_chat() -> None:
     chat: list[ChatCompletionMessageParam] = st.session_state.setdefault("chat", [])
     # One kind per interviewer message. Kept apart from chat, which goes to the API as it is.
     kinds: list[TurnKind] = st.session_state.setdefault("turn_kinds", [])
+    if chat and chat[-1]["role"] == "user":
+        verdict, errors = guard(str(chat[-1]["content"]))
+        if verdict is not None and not verdict.allowed:
+            # Removed, so a blocked answer never reaches the interviewer or the scorecard.
+            chat.pop()
+        if errors:
+            # A failed guard keeps the answer, so "Try again" checks it again (fail closed).
+            st.session_state["chat_errors"] = errors
+            return
     closing = should_close(kinds)
     messages = interview_messages(documents, chat, persona, difficulty, closing=closing)
     with st.chat_message("assistant"):
