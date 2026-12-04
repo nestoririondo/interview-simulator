@@ -5,21 +5,36 @@ from typing import Any, Literal
 import pytest
 import streamlit as st
 from openai import OpenAIError
+from pydantic import BaseModel
 from streamlit.testing.v1 import AppTest
 
 from interview_sim import config
 from interview_sim.config import Settings
 from interview_sim.domain.documents import MIN_CHARS, Documents
+from interview_sim.domain.interview import (
+    MAX_QUESTIONS,
+    Difficulty,
+    InterviewerTurn,
+    Persona,
+    TurnKind,
+)
 from interview_sim.domain.samples import Sample, load_sample
+from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm import client
-from interview_sim.llm.client import EmptyAnswerError, Reply
+from interview_sim.llm.client import EmptyAnswerError, InvalidAnswerError, Reply
+from interview_sim.prompts.interview import closing_message, system_prompt
 
 APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
 VALID = "x" * MIN_CHARS
 
 
+SCORECARD = Scorecard(
+    score=3, verdict="Not yet.", strengths=["Honest"], improvements=["Give examples"]
+)
+
+
 class FakeModel:
-    """Replaces stream_messages. Counts calls, and answers or fails as the test asks."""
+    """Replaces stream_messages and send_structured. Counts calls, and answers or fails."""
 
     def __init__(self) -> None:
         self.calls = 0
@@ -27,6 +42,28 @@ class FakeModel:
         self.settings: dict[str, object] = {}
         self.reply = Reply("Hello", "stop", 1, 1, 0.0)
         self.error: Exception | None = None
+        self.kind = TurnKind.QUESTION
+        # The messages of every structured call, by the type asked for.
+        self.structured: list[tuple[type[BaseModel], Any]] = []
+        self.scorecard_error: Exception | None = None
+
+    def send_structured(
+        self, _client: object, messages: object, output: type[BaseModel], **settings: object
+    ) -> BaseModel:
+        self.calls += 1
+        self.messages = messages
+        self.settings = settings
+        self.structured.append((output, messages))
+        if output is Scorecard:
+            if self.scorecard_error:
+                raise self.scorecard_error
+            return SCORECARD
+        if self.error:
+            raise self.error
+        return InterviewerTurn(message="Hello", kind=self.kind)
+
+    def messages_for(self, output: type[BaseModel]) -> list[Any]:
+        return [messages for kind, messages in self.structured if kind is output]
 
     def stream_messages(self, _client: object, messages: object, **settings: object) -> "FakeModel":
         self.calls += 1
@@ -45,6 +82,7 @@ class FakeModel:
 def model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
     fake = FakeModel()
     monkeypatch.setattr(client, "stream_messages", fake.stream_messages)
+    monkeypatch.setattr(client, "send_structured", fake.send_structured)
     monkeypatch.setattr(config, "load_settings", lambda: Settings("fake"))
     return fake
 
@@ -122,7 +160,8 @@ def test_dev_settings_are_disabled_during_the_call(
         monkeypatch.setattr(st.sidebar, widget, recorder(getattr(st.sidebar, widget)))
     submit(app)
     keys = ["model", "reasoning_effort", "max_tokens", "verbosity"]
-    assert drawn == [(key, True, 0) for key in keys] + [(key, False, 1) for key in keys]
+    sidebar = [entry for entry in drawn if entry[0] in keys]
+    assert sidebar == [(key, True, 0) for key in keys] + [(key, False, 1) for key in keys]
 
 
 def test_reruns_do_not_pay_again(model: FakeModel, app: AppTest) -> None:
@@ -229,6 +268,267 @@ def test_crash_leaves_the_button_usable_after_a_rerun(model: FakeModel, app: App
     assert model.calls == 1
 
 
+def test_chat_is_hidden_until_the_fit_analysis_is_done(model: FakeModel, app: AppTest) -> None:
+    submit(app, cv="")
+    assert not app.chat_input
+
+
+def answer(app: AppTest, text: str) -> None:
+    app.chat_input(key="answer").set_value(text).run()
+
+
+def test_start_button_asks_for_the_opening_question(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    system, documents = model.messages
+    assert system["role"] == "system" and documents["role"] == "user"
+    assert app.session_state["chat"] == [{"role": "assistant", "content": "Hello"}]
+    assert "start_chat" not in [button.key for button in app.button]
+    assert model.calls == 2
+
+
+def test_start_button_is_shown_only_after_the_analysis(model: FakeModel, app: AppTest) -> None:
+    assert "start_chat" not in [button.key for button in app.button]
+    submit(app)
+    assert app.button(key="start_chat").label == "Start conversation"
+
+
+def test_chat_input_is_disabled_while_the_reply_arrives(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    submit(app)
+    drawn: list[tuple[bool, int]] = []
+
+    def recorder(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def record(*args: object, **kwargs: object) -> object:
+            drawn.append((bool(kwargs["disabled"]), model.calls))
+            return real_widget(*args, **kwargs)
+
+        return record
+
+    monkeypatch.setattr(st, "chat_input", recorder(st.chat_input))
+    app.button(key="start_chat").click().run()
+    assert drawn == [(True, 1), (False, 2)]
+
+
+def test_failed_opening_question_offers_the_button_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.error = OpenAIError("secret")
+    app.button(key="start_chat").click().run()
+    assert "could not be reached" in app.error[0].value
+    assert app.session_state["chat"] == []
+
+    model.error = None
+    app.button(key="start_chat").click().run()
+    assert app.session_state["chat"] == [{"role": "assistant", "content": "Hello"}]
+    assert not app.error
+
+
+STYLE_KEYS = ["persona", "difficulty"]
+
+
+def style_selectors(app: AppTest) -> dict[str, bool]:
+    """The style selectors on the page, with whether each is disabled."""
+    return {box.key: box.disabled for box in app.selectbox if box.key in STYLE_KEYS}
+
+
+def test_style_selectors_appear_only_after_the_analysis(model: FakeModel, app: AppTest) -> None:
+    assert style_selectors(app) == {}
+    submit(app, cv="")
+    assert style_selectors(app) == {}
+    submit(app)
+    assert style_selectors(app) == {"persona": False, "difficulty": False}
+
+
+def test_style_defaults_to_the_extremes(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert app.selectbox(key="persona").value == Persona.UNHINGED
+    assert app.selectbox(key="difficulty").value == Difficulty.SADISTIC
+
+
+def test_style_is_locked_once_the_interview_starts(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    assert style_selectors(app) == {"persona": True, "difficulty": True}
+
+    submit(app)
+    assert style_selectors(app) == {"persona": False, "difficulty": False}
+
+
+def test_chosen_style_reaches_the_interviewer(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.selectbox(key="persona").set_value(Persona.FRIENDLY).run()
+    app.selectbox(key="difficulty").set_value(Difficulty.EASY).run()
+    app.button(key="start_chat").click().run()
+    assert model.messages[0]["content"] == system_prompt(Persona.FRIENDLY, Difficulty.EASY)
+
+
+def test_each_answer_gets_one_interviewer_reply(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    answer(app, "  First  ")
+    answer(app, "Second")
+    assert app.session_state["chat"] == [
+        {"role": "user", "content": "First"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "Second"},
+        {"role": "assistant", "content": "Hello"},
+    ]
+    assert model.calls == 3
+
+
+def test_interviewer_gets_the_documents_and_the_whole_chat(model: FakeModel, app: AppTest) -> None:
+    submit(app, job_description="J" * MIN_CHARS, cv="C" * MIN_CHARS)
+    answer(app, "First")
+    answer(app, "Second")
+    system, documents, *chat = model.messages
+    assert system["role"] == "system" and "interview" in system["content"]
+    assert documents["role"] == "user"
+    assert "J" * MIN_CHARS in documents["content"] and "C" * MIN_CHARS in documents["content"]
+    assert chat == app.session_state["chat"][:3]
+
+
+def test_too_long_answer_is_refused_without_a_call(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The browser stops at max_chars, so drop that hint to send what a forged request could.
+    def without_hint(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def draw(*args: object, max_chars: object = None, **kwargs: object) -> object:
+            return real_widget(*args, **kwargs)
+
+        return draw
+
+    monkeypatch.setattr(st, "chat_input", without_hint(st.chat_input))
+    submit(app)
+    answer(app, "x" * 1_501)
+    assert "chat" not in app.session_state
+    assert "1,500" in app.error[0].value
+    assert model.calls == 1
+
+    answer(app, "x" * 1_500)
+    assert len(app.session_state["chat"]) == 2
+    assert not app.error
+
+
+def test_reply_uses_the_dev_settings(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.selectbox(key="model").set_value("anthropic/claude-sonnet-5.5").run()
+    answer(app, "First")
+    assert model.settings["model"] == "anthropic/claude-sonnet-5.5"
+
+
+def test_failed_reply_keeps_the_answer_and_is_not_retried(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.error = OpenAIError("secret")
+    answer(app, "First")
+    assert app.session_state["chat"] == [{"role": "user", "content": "First"}]
+    assert "could not be reached" in app.error[0].value
+    app.run()
+    assert model.calls == 2
+
+
+def test_reruns_do_not_pay_for_a_reply_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    answer(app, "First")
+    app.run()
+    assert model.calls == 2
+    assert [message.markdown[0].value for message in app.chat_message] == ["First", "Hello"]
+
+
+def test_chat_input_has_the_length_hint(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert app.chat_input(key="answer").proto.max_chars == 1_500
+
+
+def test_new_analysis_clears_the_chat(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    answer(app, "First")
+    submit(app)
+    assert "chat" not in app.session_state and "turn_kinds" not in app.session_state
+    assert not app.chat_message
+
+
+def test_each_reply_kind_is_kept_apart_from_the_chat(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    model.kind = TurnKind.FOLLOW_UP
+    answer(app, "First")
+    assert app.session_state["turn_kinds"] == [TurnKind.QUESTION, TurnKind.FOLLOW_UP]
+    assert all(set(message) == {"role", "content"} for message in app.session_state["chat"])
+
+
+def interview_until_the_end(model: FakeModel, app: AppTest) -> None:
+    """The opening question, then one answer per question: the last gets the goodbye."""
+    submit(app)
+    app.button(key="start_chat").click().run()
+    for number in range(1, MAX_QUESTIONS + 1):
+        answer(app, f"Answer {number}")
+
+
+def test_interview_closes_after_the_last_answer(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    goodbye = model.messages_for(InterviewerTurn)[-1]
+    assert goodbye[-1] == closing_message()
+    assert goodbye[-2] == {"role": "user", "content": f"Answer {MAX_QUESTIONS}"}
+    assert app.session_state["over"] is True
+    assert "The interview is over" in app.info[0].value
+    box = app.chat_input(key="answer")
+    assert box.disabled and box.placeholder == "The interview is over"
+
+
+def test_only_the_last_call_gets_the_closing(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    for number in range(1, MAX_QUESTIONS):
+        answer(app, f"Answer {number}")
+        assert closing_message() not in model.messages
+    assert not app.info
+
+
+def test_follow_ups_and_replies_do_not_end_the_interview(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    model.kind = TurnKind.FOLLOW_UP
+    for number in range(1, MAX_QUESTIONS + 3):
+        answer(app, f"Answer {number}")
+    assert "over" not in app.session_state or not app.session_state["over"]
+    assert closing_message() not in model.messages
+
+
+def test_no_answers_after_the_end(
+    model: FakeModel, app: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    interview_until_the_end(model, app)
+    calls = model.calls
+    chat = list(app.session_state["chat"])
+
+    # A forged request can send an answer despite the disabled input, so draw it enabled.
+    def enabled(real_widget: Callable[..., object]) -> Callable[..., object]:
+        def draw(*args: object, disabled: object = None, **kwargs: object) -> object:
+            return real_widget(*args, **kwargs)
+
+        return draw
+
+    monkeypatch.setattr(st, "chat_input", enabled(st.chat_input))
+    app.run()
+    answer(app, "One more thing")
+    assert model.calls == calls
+    assert app.session_state["chat"] == chat
+
+
+def test_invalid_answer_offers_to_try_again(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    model.error = InvalidAnswerError("did not match InterviewerTurn")
+    answer(app, "First")
+    assert "not in the expected format" in app.error[0].value
+    assert app.session_state["chat"] == [{"role": "user", "content": "First"}]
+
+    model.error = None
+    app.button(key="retry").click().run()
+    assert app.session_state["chat"][-1] == {"role": "assistant", "content": "Hello"}
+    assert not app.error
+    assert "retry" not in [button.key for button in app.button]
+
+
 def load(app: AppTest, sample: Sample) -> None:
     app.selectbox(key="sample").set_value(sample)
     app.button(key="load_sample").click().run()
@@ -279,7 +579,8 @@ def test_sample_controls_are_disabled_during_the_call(
     real_widget = getattr(st, widget)
 
     def record(*args: object, **kwargs: object) -> object:
-        drawn.append((bool(kwargs["disabled"]), model.calls))
+        if kwargs["key"] in ("sample", "load_sample"):
+            drawn.append((bool(kwargs["disabled"]), model.calls))
         return real_widget(*args, **kwargs)
 
     monkeypatch.setattr(st, widget, record)
@@ -304,3 +605,76 @@ def test_unknown_sample_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     app = AppTest.from_file(str(APP_FILE), default_timeout=20).run()
     app.button(key="load_sample").click().run()
     assert "not a valid Sample" in app.exception[0].message
+
+
+def test_progress_counts_only_new_questions(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert not app.get("progress")
+    app.button(key="start_chat").click().run()
+    assert app.get("progress")[0].proto.text == f"Question 1 of {MAX_QUESTIONS}"
+    model.kind = TurnKind.FOLLOW_UP
+    answer(app, "First")
+    assert app.get("progress")[0].proto.text == f"Question 1 of {MAX_QUESTIONS}"
+    model.kind = TurnKind.QUESTION
+    answer(app, "Second")
+    assert app.get("progress")[0].proto.text == f"Question 2 of {MAX_QUESTIONS}"
+
+
+def test_progress_gives_way_to_the_end_notice(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    assert not app.get("progress")
+
+
+def test_scorecard_is_asked_for_once_after_the_goodbye(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    calls = model.calls
+    app.run()
+    assert model.calls == calls  # reruns don't pay again
+    [messages] = model.messages_for(Scorecard)
+    system, user = messages
+    assert "neutral interview assessor" in system["content"]
+    assert f"Candidate: Answer {MAX_QUESTIONS}" in user["content"]
+    assert app.session_state["scorecard"] == SCORECARD
+
+
+def test_no_scorecard_before_the_end(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    app.button(key="start_chat").click().run()
+    answer(app, "First")
+    assert model.messages_for(Scorecard) == []
+    assert "Scorecard" not in [header.value for header in app.header]
+
+
+def test_failed_scorecard_offers_to_try_again(model: FakeModel, app: AppTest) -> None:
+    model.scorecard_error = InvalidAnswerError("did not match Scorecard")
+    interview_until_the_end(model, app)
+    assert "not in the expected format" in app.error[0].value
+    assert "scorecard" not in app.session_state
+    app.run()
+    assert len(model.messages_for(Scorecard)) == 1  # a failure is not retried by itself
+
+    model.scorecard_error = None
+    app.button(key="retry_scorecard").click().run()
+    assert app.session_state["scorecard"] == SCORECARD
+    assert not app.error
+    assert "retry_scorecard" not in [button.key for button in app.button]
+
+
+def test_new_analysis_forgets_the_scorecard(model: FakeModel, app: AppTest) -> None:
+    interview_until_the_end(model, app)
+    submit(app)
+    assert "scorecard" not in app.session_state
+    assert "Scorecard" not in [header.value for header in app.header]
+
+
+def test_scorecard_shows_score_verdict_strengths_and_improvements(
+    model: FakeModel, app: AppTest
+) -> None:
+    interview_until_the_end(model, app)
+    assert app.metric[0].label == "Score"
+    assert app.metric[0].value == "3 / 10"
+    assert [subheader.value for subheader in app.subheader] == ["Strengths", "Improvements"]
+    texts = [block.value for block in app.markdown]
+    assert "Not yet." in texts
+    assert "- Honest" in texts
+    assert "- Give examples" in texts

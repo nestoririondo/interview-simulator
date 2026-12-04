@@ -1,0 +1,38 @@
+"""Builds the messages that ask a neutral assessor for the scorecard."""
+
+from collections.abc import Sequence
+
+from openai.types.chat import ChatCompletionMessageParam
+
+from interview_sim.domain.documents import Documents
+from interview_sim.prompts.loader import render_prompt
+
+SPEAKERS = {"assistant": "Interviewer", "user": "Candidate"}
+
+
+def build_messages(
+    documents: Documents, chat: Sequence[ChatCompletionMessageParam]
+) -> list[ChatCompletionMessageParam]:
+    """A new conversation, not the interviewer's: the assessor must not take on the persona."""
+    user = render_prompt(
+        "scorecard/user",
+        job_description=documents.job_description,
+        cv=documents.cv,
+        transcript=transcript(chat),
+    )
+    return [
+        {"role": "system", "content": render_prompt("scorecard/system")},
+        # The transcript is data to judge, so it goes in one user message as text, not as a
+        # replay of assistant and user turns, which the model would continue as the interviewer.
+        {"role": "user", "content": user},
+    ]
+
+
+def transcript(chat: Sequence[ChatCompletionMessageParam]) -> str:
+    """The chat as plain text, one 'Speaker: text' block per message."""
+    lines = [
+        f"{SPEAKERS[message['role']]}: {message.get('content')}"
+        for message in chat
+        if message["role"] in SPEAKERS
+    ]
+    return "\n\n".join(lines)

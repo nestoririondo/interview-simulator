@@ -1,26 +1,46 @@
 """The Streamlit page. Run it with: uv run streamlit run src/interview_sim/ui/app.py"""
 
 import logging
+from typing import TypedDict
 
 import streamlit as st
 from openai import OpenAIError
+from openai.types.chat import ChatCompletionMessageParam
+from pydantic import BaseModel
 
 from interview_sim.config import ConfigError, load_settings
 from interview_sim.domain.documents import Documents
+from interview_sim.domain.interview import (
+    MAX_QUESTIONS,
+    Difficulty,
+    InterviewerTurn,
+    Persona,
+    TurnKind,
+    questions_asked,
+    should_close,
+)
 from interview_sim.domain.samples import Sample, load_sample
+from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm.client import (
     VERBOSITIES,
     EmptyAnswerError,
+    InvalidAnswerError,
     Reply,
+    Verbosity,
     create_client,
+    send_structured,
     stream_messages,
 )
 from interview_sim.prompts.fit_analysis import build_messages
+from interview_sim.prompts.interview import closing_message, system_prompt
+from interview_sim.prompts.loader import render_prompt
+from interview_sim.prompts.scorecard import build_messages as scorecard_messages
 
 # The models the course allows. The first one is the default.
 MODELS = ["openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"]
 MAX_TOKENS = 4000
 REASONING_EFFORTS = ["low", "medium", "high"]
+MAX_ANSWER_CHARS = 1_500  # ADR 0007
 
 SAMPLE_LABELS = {
     Sample.STRONG: "Strong match",
@@ -29,6 +49,15 @@ SAMPLE_LABELS = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+class DevSettings(TypedDict):
+    """The developer settings from the sidebar, passed to every model call."""
+
+    model: str
+    max_tokens: int
+    reasoning_effort: str
+    verbosity: Verbosity
 
 
 def main() -> None:
@@ -54,6 +83,10 @@ def main() -> None:
         st.rerun()
 
     show_result()
+    if "analysis" in st.session_state:
+        show_chat()
+        if st.session_state.get("over", False):
+            show_scorecard()
 
 
 def show_dev_settings(*, disabled: bool) -> None:
@@ -113,7 +146,16 @@ def start() -> None:
 
 def clear_results() -> None:
     """Forget earlier results, so the page never mixes old and new input."""
-    for key in ("documents", "analysis", "errors"):
+    for key in (
+        "documents",
+        "analysis",
+        "errors",
+        "chat",
+        "chat_errors",
+        "turn_kinds",
+        "over",
+        *SCORECARD_KEYS,
+    ):
         st.session_state.pop(key, None)
 
 
@@ -127,27 +169,63 @@ def submit(documents: Documents) -> None:
 
 def analyse(documents: Documents) -> list[str]:
     """Call the model, show the answer as it arrives, and save it. Return any errors."""
+    reply, errors = ask_model(build_messages(documents), "Analysing your fit...")
+    if reply is not None:
+        st.session_state["analysis"] = reply
+    return errors
+
+
+def ask_model(
+    messages: list[ChatCompletionMessageParam], waiting: str
+) -> tuple[Reply | None, list[str]]:
+    """Stream an answer with the developer settings. Return the reply or the errors to show."""
     try:
-        with st.spinner("Analysing your fit..."):
-            stream = stream_messages(
-                create_client(load_settings()),
-                build_messages(documents),
-                model=st.session_state["model"],
-                max_tokens=st.session_state["max_tokens"],
-                reasoning_effort=st.session_state["reasoning_effort"],
-                verbosity=st.session_state["verbosity"],
-            )
+        with st.spinner(waiting):
+            stream = stream_messages(create_client(load_settings()), messages, **dev_settings())
             st.write_stream(stream)
-        st.session_state["analysis"] = stream.reply
-    except ConfigError as error:
-        return [str(error)]
-    except EmptyAnswerError:
-        return ["The model returned an empty answer. Please try again."]
-    except OpenAIError as error:
-        # Log only the type: the details could contain parts of the request.
-        logger.error("Fit analysis failed: %s", type(error).__name__)
-        return ["The model could not be reached or stopped early. Please try again."]
-    return []
+        return stream.reply, []
+    except MODEL_ERRORS as error:
+        return None, [explain(error)]
+
+
+def ask_structured[T: BaseModel](
+    messages: list[ChatCompletionMessageParam], output: type[T], waiting: str
+) -> tuple[T | None, list[str]]:
+    """Get an answer as checked JSON, or the errors to show. Not streamed: JSON is shown whole."""
+    try:
+        with st.spinner(waiting):
+            client = create_client(load_settings())
+            return send_structured(client, messages, output, **dev_settings()), []
+    except MODEL_ERRORS as error:
+        return None, [explain(error)]
+
+
+def dev_settings() -> DevSettings:
+    return {
+        "model": st.session_state["model"],
+        "max_tokens": st.session_state["max_tokens"],
+        "reasoning_effort": st.session_state["reasoning_effort"],
+        "verbosity": st.session_state["verbosity"],
+    }
+
+
+MODEL_ERRORS = (ConfigError, EmptyAnswerError, InvalidAnswerError, OpenAIError)
+
+
+def explain(error: Exception) -> str:
+    """The message the user sees for a failed model call."""
+    match error:
+        case ConfigError():
+            return str(error)
+        case EmptyAnswerError():
+            return "The model returned an empty answer. Please try again."
+        case InvalidAnswerError():
+            logger.error("Invalid structured answer: %s", error)
+            return "The model's answer was not in the expected format. Please try again."
+        case _:
+            # Log only the type: the details could contain parts of the request.
+            logger.error("Model call failed: %s", type(error).__name__)
+            return "The model could not be reached or stopped early. Please try again."
 
 
 def show_result() -> None:
@@ -159,6 +237,181 @@ def show_result() -> None:
         st.markdown(reply.text)
         if reply.finish_reason != "stop":
             st.warning("This answer is incomplete, because the model stopped before the end.")
+
+
+def show_chat() -> None:
+    """Draw the conversation saved in session state and the box for the next answer."""
+    st.header("Mock interview")
+    chat = st.session_state.get("chat", [])
+    # pop, like "running": one click or answer causes at most one paid call, even after a failure.
+    pending = st.session_state.pop("reply_pending", False)
+    over = st.session_state.get("over", False)
+    show_interview_style(locked=bool(chat) or pending)
+
+    for message in chat:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+    for error in st.session_state.get("chat_errors", []):
+        st.error(error)
+    if not chat and not pending:
+        st.button("Start conversation", key="start_chat", on_click=request_reply)
+    # The last answer got no reply because the call failed: ask again without retyping it.
+    elif chat and chat[-1]["role"] == "user" and not pending:
+        st.button("Try again", key="retry", on_click=request_reply)
+    if over:
+        st.info("The interview is over.")
+    elif chat:
+        show_progress(st.session_state.get("turn_kinds", []))
+    # max_chars is only a hint to the browser. save_answer checks the length again.
+    st.chat_input(
+        "The interview is over" if over else "Your answer",
+        key="answer",
+        max_chars=MAX_ANSWER_CHARS,
+        disabled=pending or over,
+        on_submit=save_answer,
+    )
+    if pending:
+        reply_to_chat()
+        # Draw the page again: the reply moves into the history and the input is enabled.
+        st.rerun()
+
+
+def show_interview_style(*, locked: bool) -> None:
+    # Locked once the interview has started, so the style can't change halfway through.
+    with st.container(horizontal=True):
+        st.selectbox(
+            "Persona",
+            list(Persona),
+            index=list(Persona).index(Persona.UNHINGED),
+            key="persona",
+            format_func=str.capitalize,
+            disabled=locked,
+        )
+        st.selectbox(
+            "Difficulty",
+            list(Difficulty),
+            index=list(Difficulty).index(Difficulty.SADISTIC),
+            key="difficulty",
+            format_func=str.capitalize,
+            disabled=locked,
+        )
+
+
+def show_progress(kinds: list[TurnKind]) -> None:
+    # Follow-ups don't count (ADR 0007), so the bar can stay on one question for two messages.
+    asked = questions_asked(kinds)
+    st.progress(asked / MAX_QUESTIONS, text=f"Question {asked} of {MAX_QUESTIONS}")
+
+
+def save_answer() -> None:
+    """Chat input callback: add the answer to the history before the rerun draws it."""
+    # The input is disabled at the end, but a forged request could still send an answer.
+    if st.session_state.get("over", False):
+        return
+    text = (st.session_state["answer"] or "").strip()
+    # max_chars only limits the browser, and a forged request can bypass it.
+    if len(text) > MAX_ANSWER_CHARS:
+        st.session_state["chat_errors"] = [
+            f"Your answer is too long: {len(text):,} of at most {MAX_ANSWER_CHARS:,} characters."
+        ]
+    elif text:
+        st.session_state.setdefault("chat", []).append({"role": "user", "content": text})
+        request_reply()
+
+
+def request_reply() -> None:
+    """Callback. The next run asks the interviewer, with the chat input disabled."""
+    st.session_state["reply_pending"] = True
+    st.session_state.pop("chat_errors", None)
+
+
+def reply_to_chat() -> None:
+    """Send the documents and the whole chat (ADR 0007), then save the interviewer's reply."""
+    documents: Documents = st.session_state["documents"]
+    # Persona(...) and Difficulty(...) reject unknown values, because the browser can forge them.
+    persona = Persona(st.session_state["persona"])
+    difficulty = Difficulty(st.session_state["difficulty"])
+    # An empty chat asks for the opening question: the documents are then the only user message.
+    chat: list[ChatCompletionMessageParam] = st.session_state.setdefault("chat", [])
+    # One kind per interviewer message. Kept apart from chat, which goes to the API as it is.
+    kinds: list[TurnKind] = st.session_state.setdefault("turn_kinds", [])
+    closing = should_close(kinds)
+    # The documents are untrusted, so they go in a user message and never in the system one.
+    messages: list[ChatCompletionMessageParam] = [
+        {"role": "system", "content": system_prompt(persona, difficulty)},
+        {
+            "role": "user",
+            "content": render_prompt(
+                "fit_analysis/user", job_description=documents.job_description, cv=documents.cv
+            ),
+        },
+        *chat,
+        # After the whole chat, so it is the last thing the model reads.
+        *([closing_message()] if closing else []),
+    ]
+    with st.chat_message("assistant"):
+        turn, errors = ask_structured(messages, InterviewerTurn, "Thinking...")
+        if turn is not None:
+            st.markdown(turn.message)
+    if turn is not None:
+        # The model gets back only the text it said, not the JSON around it.
+        chat.append({"role": "assistant", "content": turn.message})
+        kinds.append(turn.kind)
+        st.session_state["over"] = closing
+        # The goodbye is saved, so the next run asks for the scorecard (ADR 0007).
+        st.session_state["scorecard_pending"] = closing
+    st.session_state["chat_errors"] = errors
+
+
+SCORECARD_KEYS = ("scorecard", "scorecard_errors", "scorecard_pending")
+
+
+def show_scorecard() -> None:
+    """After the goodbye: ask a neutral assessor for the scorecard once, then show it."""
+    st.header("Scorecard")
+    # pop, like "reply_pending": at most one paid call per goodbye or per click on Try again.
+    if st.session_state.pop("scorecard_pending", False):
+        score_interview()
+        st.rerun()
+    for error in st.session_state.get("scorecard_errors", []):
+        st.error(error)
+    scorecard: Scorecard | None = st.session_state.get("scorecard")
+    if scorecard is None:
+        st.button("Try again", key="retry_scorecard", on_click=request_scorecard)
+        return
+    render_scorecard(scorecard)
+
+
+def render_scorecard(scorecard: Scorecard) -> None:
+    """Draw the validated scorecard: score, verdict, strengths and improvements."""
+    st.metric("Score", f"{scorecard.score} / 10")
+    st.markdown(scorecard.verdict)
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Strengths")
+        st.markdown(bullet_list(scorecard.strengths))
+    with right:
+        st.subheader("Improvements")
+        st.markdown(bullet_list(scorecard.improvements))
+
+
+def bullet_list(items: list[str]) -> str:
+    return "\n".join(f"- {item}" for item in items)
+
+
+def request_scorecard() -> None:
+    """Callback. The next run asks for the scorecard again."""
+    st.session_state["scorecard_pending"] = True
+    st.session_state.pop("scorecard_errors", None)
+
+
+def score_interview() -> None:
+    """A new conversation with the assessor, not the interviewer's (prompts/scorecard)."""
+    messages = scorecard_messages(st.session_state["documents"], st.session_state["chat"])
+    scorecard, errors = ask_structured(messages, Scorecard, "Writing your scorecard...")
+    if scorecard is not None:
+        st.session_state["scorecard"] = scorecard
+    st.session_state["scorecard_errors"] = errors
 
 
 # streamlit run executes this file as __main__, so importing it does not draw the page.

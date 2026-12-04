@@ -5,14 +5,17 @@ import pytest
 from openai.types.chat import ChatCompletion, ChatCompletionChunk, ChatCompletionMessageParam
 
 from interview_sim.config import Settings
+from interview_sim.domain.interview import InterviewerTurn, TurnKind
 from interview_sim.llm.client import (
     BASE_URL,
     TIMEOUT_SECONDS,
     EmptyAnswerError,
+    InvalidAnswerError,
     Reply,
     ReplyStream,
     create_client,
     send_messages,
+    send_structured,
     stream_messages,
 )
 
@@ -71,6 +74,61 @@ def test_create_client_points_at_openrouter() -> None:
     assert str(client.base_url).rstrip("/") == BASE_URL
     assert client.max_retries == 0
     assert client.timeout == TIMEOUT_SECONDS
+
+
+def send_turn(client: MagicMock) -> InterviewerTurn:
+    return send_structured(
+        client,
+        MESSAGES,
+        InterviewerTurn,
+        model="m",
+        max_tokens=50,
+        reasoning_effort="low",
+        verbosity="low",
+    )
+
+
+def test_structured_answer_is_checked_and_returned() -> None:
+    client = fake_client('{"message": "Why Python?", "kind": "question"}', "stop")
+    assert send_turn(client) == InterviewerTurn(message="Why Python?", kind=TurnKind.QUESTION)
+
+
+def test_structured_call_sends_the_strict_schema() -> None:
+    client = fake_client('{"message": "Hi", "kind": "reply"}', "stop")
+    send_turn(client)
+    client.chat.completions.create.assert_called_once_with(
+        model="m",
+        messages=MESSAGES,
+        max_tokens=50,
+        verbosity="low",
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "InterviewerTurn",
+                "strict": True,
+                "schema": InterviewerTurn.model_json_schema(),
+            },
+        },
+        extra_body={"reasoning": {"effort": "low"}},
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "finish_reason"),
+    [
+        ('{"message": "Why Py', "length"),  # cut off by max_tokens
+        ('{"message": "Hi", "kind": "chitchat"}', "stop"),  # schema ignored
+        ("Sure! Here is my question.", "stop"),  # not JSON at all
+    ],
+)
+def test_structured_answer_that_breaks_the_schema_raises(content: str, finish_reason: str) -> None:
+    with pytest.raises(InvalidAnswerError, match=f"InterviewerTurn.*{finish_reason}"):
+        send_turn(fake_client(content, finish_reason))
+
+
+def test_empty_structured_answer_raises() -> None:
+    with pytest.raises(EmptyAnswerError):
+        send_turn(fake_client(None, "length"))
 
 
 def chunk(choices: list[dict[str, Any]], usage: dict[str, Any] | None) -> ChatCompletionChunk:

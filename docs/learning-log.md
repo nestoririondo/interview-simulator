@@ -111,3 +111,85 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   own field, so it still needs `extra_body`.
 - The `Verbosity` type and the `VERBOSITIES` list live in the client module, so the type checker
   and the selectbox share one set of values.
+
+## 2.1 ADR on chat history
+
+- The API is stateless: the model remembers nothing between calls, so every turn resends the
+  documents and the whole conversation (ADR 0007).
+- The interview is capped at 6 interviewer questions. Turns the candidate starts (a clarifying
+  question, an off-topic remark) do not count. After the 6th question the interview closes.
+- No trimming: with the cap, the worst case is about 16,000 tokens per request, far below the
+  context window. Trimming comes back only if the cap is removed.
+- A safety limit of about 20 turns stops an interview whose question count goes wrong.
+- Chat answers are limited to 1,500 characters (about 375 tokens), like the form's limits.
+- The cap and the safety limit are decided here but built in 2.4.
+
+## 2.2 Message history and chat UI
+
+- The conversation is a list of `{"role", "content"}` messages in `session_state["chat"]`, the
+  single source of truth. `st.chat_message` draws it again on every rerun.
+- "Start conversation" asks for the opening question. With an empty chat, the documents are the
+  only user message, so no fake candidate turn is needed.
+- `reply_to_chat` sends the system prompt, the documents and the whole chat, then appends the
+  interviewer's reply. `ask_model` holds the streaming call and the error handling, shared with
+  the fit analysis.
+- The `reply_pending` flag works like `running`: a callback sets it and `pop` uses it up, so one
+  answer causes at most one paid call. The chat input is drawn disabled during the call, and
+  `st.rerun()` enables it again afterwards.
+- Errors go to `session_state["chat_errors"]`, because the rerun would wipe an error shown directly.
+- `max_chars` only limits the browser. `save_answer` checks the length again, because a forged
+  request can bypass the browser.
+
+## 2.3 Persona and difficulty
+
+- `Persona` (friendly, blunt, unhinged) and `Difficulty` (easy, tough, sadistic) are `StrEnum`s in
+  `domain/interview.py`. `Persona(value)` rejects forged values, which matters because each value
+  is also a file name.
+- Each value has a short Markdown file in `prompts/interview/persona/` or `.../difficulty/`.
+  `system_prompt` renders the chosen two into the `$persona` and `$difficulty` placeholders of
+  `interview/system.md`. Choosing a file instead of an `if` keeps prompts free of logic (ADR 0004).
+- Two select boxes sit above the chat messages. They are hidden before the analysis, selectable
+  after it, and locked once the interview starts. A new analysis clears the chat, which unlocks them.
+  The defaults are the extremes: unhinged and sadistic.
+- `reply_to_chat` reads both choices from `session_state`, so the selectors drive the system prompt.
+- Example props in a prompt get copied word for word: every interview had the same pigeon until the
+  examples were removed.
+- Mild wording gave a "tough but professional" interviewer. Naming the behaviour outright (shout,
+  sob, "pathetic") got the extremes, but how far it goes also depends on the model.
+- 116 tests: all 9 combinations render with only their own texts, and the selectors follow the
+  three states.
+
+## 2.4 One question at a time, follow-ups, end of interview
+
+- Each interviewer reply is JSON checked by the Pydantic model `InterviewerTurn` (`message`, `kind`).
+  `send_structured` sends its schema with `strict: True` and validates the reply anyway, because
+  `max_tokens` can cut the JSON off and a provider can ignore the schema. It is like a Zod schema
+  that is also the TS type and the JSON Schema. Replies are no longer streamed, since half a JSON
+  can't be shown.
+- Pydantic copies class docstrings and field descriptions into the schema, so the model reads them.
+  Notes for developers go in comments. Strict mode refuses a `$ref` with other keys next to it.
+- `kind` is question, follow_up or reply. The code counts the questions, not the model, so the end
+  doesn't depend on the model obeying the prompt. `should_close` closes after `MAX_QUESTIONS` (4,
+  lowered from 6 after a real run asked 8) or at the 20-message safety limit. The kinds live in
+  their own list, because the chat goes to the API exactly as it is stored.
+- The goodbye instruction is a `system` message added after the chat: it comes from the app, and as
+  a `user` message it would look as if the candidate had said it. Afterwards the input is disabled,
+  and `save_answer` refuses answers too, because a forged request can bypass a disabled widget.
+- Python seen here: `def f[T: BaseModel]` (like `<T extends BaseModel>`), `match`/`case` on
+  exception types, `except (A, B) as error`, `raise ... from error` (like `{ cause }`), and
+  `TypedDict` for a typed dict spread with `**`. Not yet checked in a real run: the cap of 4, the
+  progress bar, the in-character goodbye, and how Sonnet 5.5 handles a late system message.
+
+## 2.5 Scorecard as validated JSON
+
+- The scorecard is a second Pydantic model (`Scorecard`: `score` 1–10 with `Field(ge=1, le=10)`,
+  `verdict`, `strengths`, `improvements`) using `ConfigDict(extra="forbid")` for strict JSON mode.
+- The assessor runs in a **separate 2-message conversation** (`prompts/scorecard/`), receiving the
+  JD, CV, and a flattened plain-text `<transcript>` so it evaluates neutrally instead of continuing
+  the interviewer's persona.
+- `ask_structured[T: BaseModel]` generalizes the structured-output helper across both
+  `InterviewerTurn` and `Scorecard`. `show_scorecard` uses `session_state.pop("scorecard_pending",
+  False)` (like a one-shot trigger) so reruns never re-pay, offers **Try again** on failure, and
+  renders `st.metric`, the verdict, and side-by-side `st.columns(2)` bullet lists once saved.
+- 162 tests pass (`ruff`, `pyright`, `pytest`). Not yet checked in a real run: live scorecard output
+  on all three models.

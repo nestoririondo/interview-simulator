@@ -7,6 +7,7 @@ from typing import Literal, get_args
 from openai import OpenAI, Stream
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletionChunk, ChatCompletionMessageParam
+from pydantic import BaseModel, ValidationError
 
 from interview_sim.config import Settings
 
@@ -19,6 +20,10 @@ VERBOSITIES: list[Verbosity] = list(get_args(Verbosity))
 
 class EmptyAnswerError(Exception):
     """The model returned no text."""
+
+
+class InvalidAnswerError(Exception):
+    """The model's JSON did not match the expected schema."""
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,45 @@ def send_messages(
     )
     choice = response.choices[0]
     return _build_reply(choice.message.content, choice.finish_reason, response.usage)
+
+
+def send_structured[T: BaseModel](
+    client: OpenAI,
+    messages: Sequence[ChatCompletionMessageParam],
+    output: type[T],
+    *,
+    model: str,
+    max_tokens: int,
+    reasoning_effort: str,
+    verbosity: Verbosity,
+) -> T:
+    """Ask for JSON that follows the schema of `output`, and return it checked (ADR 0005)."""
+    response = client.chat.completions.create(
+        model=model,
+        messages=list(messages),
+        max_tokens=max_tokens,
+        verbosity=verbosity,
+        # strict: the provider only produces JSON that fits the schema.
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": output.__name__,
+                "strict": True,
+                "schema": output.model_json_schema(),
+            },
+        },
+        extra_body={"reasoning": {"effort": reasoning_effort}},
+    )
+    choice = response.choices[0]
+    reply = _build_reply(choice.message.content, choice.finish_reason, response.usage)
+    # Still checked: max_tokens can cut the JSON off, and some providers ignore the schema.
+    try:
+        return output.model_validate_json(reply.text)
+    except ValidationError as error:
+        raise InvalidAnswerError(
+            f"The model's answer did not match {output.__name__} "
+            f"(finish_reason: {reply.finish_reason}). If it is 'length', raise max_tokens."
+        ) from error
 
 
 class ReplyStream:
