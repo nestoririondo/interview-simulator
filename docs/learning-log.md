@@ -193,3 +193,19 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   renders `st.metric`, the verdict, and side-by-side `st.columns(2)` bullet lists once saved.
 - 162 tests pass (`ruff`, `pyright`, `pytest`). Not yet checked in a real run: live scorecard output
   on all three models.
+
+## 3.1 Defensive system prompt, XML delimiters and refusal behaviour
+
+- Added a shared `prompts/security/defensive_rules.md` appended to all three system prompts (fit
+  analysis, interviewer, scorecard), so Phase 4's 5 fit-analysis variants inherit the same rules
+  from one file. Tightened `prompts/interview/system.md` so off-topic requests are declined and
+  redirected instead of answered.
+- Added `src/interview_sim/security/delimiters.py` (`escape_tag` and `wrap_untrusted`) to neutralise
+  tag-breakout attempts (`</cv>`, `</job_description>`, `</candidate_answer>`, `</transcript>`) with
+  a case-insensitive lookahead regex (`rf"<(?=\s*/?\s*{re.escape(tag)}\b)"`) while leaving normal
+  HTML or comparisons (`<div>`, `x < 5`) intact.
+- Extracted `prompts/interview.py:build_messages` and `wrap_turn` so candidate replies are wrapped in
+  `<candidate_answer>` tags when sent to the API without mutating `st.session_state["chat"]` (UI
+  bubbles stay clean).
+- 170 tests pass (`ruff`, `pyright`, `pytest`). Not yet checked in a real run: live off-topic and
+  prompt-injection attempts against the models.

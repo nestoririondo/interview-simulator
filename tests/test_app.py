@@ -23,6 +23,7 @@ from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm import client
 from interview_sim.llm.client import EmptyAnswerError, InvalidAnswerError, Reply
 from interview_sim.prompts.interview import closing_message, system_prompt
+from interview_sim.security.delimiters import wrap_untrusted
 
 APP_FILE = Path(__file__).resolve().parents[1] / "src/interview_sim/ui/app.py"
 VALID = "x" * MIN_CHARS
@@ -384,7 +385,11 @@ def test_interviewer_gets_the_documents_and_the_whole_chat(model: FakeModel, app
     assert system["role"] == "system" and "interview" in system["content"]
     assert documents["role"] == "user"
     assert "J" * MIN_CHARS in documents["content"] and "C" * MIN_CHARS in documents["content"]
-    assert chat == app.session_state["chat"][:3]
+    assert chat == [
+        {"role": "user", "content": wrap_untrusted("candidate_answer", "First")},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": wrap_untrusted("candidate_answer", "Second")},
+    ]
 
 
 def test_too_long_answer_is_refused_without_a_call(
@@ -468,7 +473,10 @@ def test_interview_closes_after_the_last_answer(model: FakeModel, app: AppTest) 
     interview_until_the_end(model, app)
     goodbye = model.messages_for(InterviewerTurn)[-1]
     assert goodbye[-1] == closing_message()
-    assert goodbye[-2] == {"role": "user", "content": f"Answer {MAX_QUESTIONS}"}
+    assert goodbye[-2] == {
+        "role": "user",
+        "content": wrap_untrusted("candidate_answer", f"Answer {MAX_QUESTIONS}"),
+    }
     assert app.session_state["over"] is True
     assert "The interview is over" in app.info[0].value
     box = app.chat_input(key="answer")

@@ -6,6 +6,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from interview_sim.domain.documents import Documents
 from interview_sim.prompts.loader import render_prompt
+from interview_sim.security.delimiters import escape_tag
 
 SPEAKERS = {"assistant": "Interviewer", "user": "Candidate"}
 
@@ -14,14 +15,15 @@ def build_messages(
     documents: Documents, chat: Sequence[ChatCompletionMessageParam]
 ) -> list[ChatCompletionMessageParam]:
     """A new conversation, not the interviewer's: the assessor must not take on the persona."""
+    system = f"{render_prompt('scorecard/system')}\n\n{render_prompt('security/defensive_rules')}"
     user = render_prompt(
         "scorecard/user",
-        job_description=documents.job_description,
-        cv=documents.cv,
-        transcript=transcript(chat),
+        job_description=escape_tag("job_description", documents.job_description),
+        cv=escape_tag("cv", documents.cv),
+        transcript=escape_tag("transcript", transcript(chat)),
     )
     return [
-        {"role": "system", "content": render_prompt("scorecard/system")},
+        {"role": "system", "content": system},
         # The transcript is data to judge, so it goes in one user message as text, not as a
         # replay of assistant and user turns, which the model would continue as the interviewer.
         {"role": "user", "content": user},

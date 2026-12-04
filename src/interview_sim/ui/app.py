@@ -32,8 +32,7 @@ from interview_sim.llm.client import (
     stream_messages,
 )
 from interview_sim.prompts.fit_analysis import build_messages
-from interview_sim.prompts.interview import closing_message, system_prompt
-from interview_sim.prompts.loader import render_prompt
+from interview_sim.prompts.interview import build_messages as interview_messages
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
 
 # The models the course allows. The first one is the default.
@@ -336,19 +335,7 @@ def reply_to_chat() -> None:
     # One kind per interviewer message. Kept apart from chat, which goes to the API as it is.
     kinds: list[TurnKind] = st.session_state.setdefault("turn_kinds", [])
     closing = should_close(kinds)
-    # The documents are untrusted, so they go in a user message and never in the system one.
-    messages: list[ChatCompletionMessageParam] = [
-        {"role": "system", "content": system_prompt(persona, difficulty)},
-        {
-            "role": "user",
-            "content": render_prompt(
-                "fit_analysis/user", job_description=documents.job_description, cv=documents.cv
-            ),
-        },
-        *chat,
-        # After the whole chat, so it is the last thing the model reads.
-        *([closing_message()] if closing else []),
-    ]
+    messages = interview_messages(documents, chat, persona, difficulty, closing=closing)
     with st.chat_message("assistant"):
         turn, errors = ask_structured(messages, InterviewerTurn, "Thinking...")
         if turn is not None:
