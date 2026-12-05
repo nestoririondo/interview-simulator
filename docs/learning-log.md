@@ -478,3 +478,19 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   LLM call, saving cost and reducing variance).
 - `tests/test_eval_setup.py`: verified dataset loading, XML input formatting, and metric wiring
   completely offline ($0).
+
+## 4.5 Results table comparing the five prompt variants
+
+- Built `evals/runner.py` (`evaluate_variant`, `format_results_markdown`) and `scripts/run_evals.py`
+  (`uv run python -m scripts.run_evals`), running all 5 variants × 4 cases (20 `gpt-6-luna` calls)
+  graded by `claude-sonnet-5.5` across 3 G-Eval metrics (60 judge calls) and saving `evals/results.md`.
+- **Real-world judge quirk caught:** On 5/60 calls, Sonnet returned a `0–100` score (`88–93`)
+  instead of `0–10`, which DeepEval divided by 10 to produce `8.80–9.30`. Added `_normalize_score()`
+  in `evals/runner.py` (with a regression test) so future runs stay cleanly on `[0.0, 1.0]`.
+- **Normalized results (`gpt-6-luna`, `evals/results.md`):** `role_persona` (Noir detective) won at
+  **0.89** (Grounding 0.90, Actionability 0.88, $0.0018); `zero_shot` (**0.85**, $0.0015) and
+  `few_shot` (**0.84**, cheapest at $0.0009) followed closely; `chain_of_thought` (**0.83**,
+  $0.0026) used +48% tokens with no win over `zero_shot` on a reasoning model; `structured_output`
+  (**0.63**) lagged due to rigid snapshot counts and tight table slots.
+- **Eval economics:** 20 Luna calls cost **$0.0091** while 60 Sonnet judge calls cost **$0.4337**
+  (~48× higher) — proving why eval datasets must stay focused and never run inside `pytest`.

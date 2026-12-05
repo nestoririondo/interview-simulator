@@ -41,6 +41,7 @@ select = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = ["-p", "no:deepeval"]
 
 [tool.pyright]
 include = ["src", "tests", "scripts", "evals"]
