@@ -22,3 +22,6 @@ dist/
 # AI-agent skills: links into .venv, created by Streamlit
 .agents/
 .claude/
+
+# Course material, kept locally but not published
+115.md
