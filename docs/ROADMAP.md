@@ -54,10 +54,14 @@ refined when that phase starts.
 
 ## Phase 5: Review prep (1.5h)
 
-- [ ] 5.1 README
-- [ ] 5.2 Architecture diagram and finalised ADRs
-- [ ] 5.3 Known weaknesses and possible improvements
-- [ ] 5.4 Scripted demo: happy path, off-topic, injection
+- [x] 5.1 `README.md`: what the app does, quick start, layout, dev commands, eval table, links.
+      Written for the course reviewer, and clear enough for a stranger to run it.
+- [x] 5.2 Architecture diagram and finalised ADRs. One Mermaid diagram, kept only in the README
+      under "How it works". `docs/architecture.md` keeps the module table and links to it.
+- [x] 5.3 Known weaknesses and possible improvements. Full list in `docs/limitations.md` (why each
+      matters, how to fix it). The top 4–5 go in the README as one-liners, worded like the headings.
+- [ ] 5.4 Scripted demo: happy path, off-topic, injection. Script in `docs/demo.md`, one line and a
+      link in the README.
 
 ## Course requirements
 
@@ -77,7 +81,6 @@ Full marks need at least 2 medium and 1 hard.
 |---|---|---|
 | Difficulty levels (easy 4) and personas (easy 7) | Easy | 2 |
 | Input validation and LLM checks (easy 3) | Easy | 1, 3 |
-| Tune a model setting and compare outputs (easy 8) | Easy | 4 |
 | Model settings as sliders/fields (medium 1) | Medium | 1 |
 | Two structured JSON outputs: interviewer turn and scorecard (medium 2) | Medium | 2 |
 | Cost of the prompt (medium 3) | Medium | 4 |
@@ -89,3 +92,6 @@ Full marks need at least 2 medium and 1 hard.
 
 Not claimed: job description input (medium 6). The spec labels it RAG, and we paste the text straight
 into the prompt instead.
+
+Not claimed: tune a model setting and compare outputs (easy 8). Dropped on 2026-12-05 in slice 5.3,
+because no comparison was recorded. The prompt comparison varies the system prompt, not a setting.
