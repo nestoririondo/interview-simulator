@@ -49,7 +49,7 @@ refined when that phase starts.
       variants share one user message, so only the system prompt changes.
 - [x] 4.2 Cost per call and per session, from OpenRouter pricing
 - [x] 4.3 DeepEval setup with a judge model via OpenRouter, with an ADR on the choice of judge
-- [ ] 4.4 Dataset (synthetic JD/CV pairs and attacks) and G-Eval metrics
+- [x] 4.4 Dataset (synthetic JD/CV pairs and attacks) and G-Eval metrics
 - [ ] 4.5 Results table comparing the variants
 
 ## Phase 5: Review prep (1.5h)

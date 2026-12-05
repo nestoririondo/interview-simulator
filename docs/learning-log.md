@@ -466,3 +466,15 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   `create_client()`, `send_messages()`, and `CallCost`, with `asyncio.to_thread` for `a_generate()`.
 - Verified offline in `tests/test_judge.py` with a mocked OpenAI client (`ruff`, `pyright`, and
   `pytest` all green).
+
+## 4.4 Eval dataset and G-Eval metrics
+
+- `evals/dataset.py`: defined `EvalCase` and `load_eval_cases()` reusing our 3 synthetic JD/CV
+  samples (`strong`, `partial`, `poor`) plus 1 indirect CV injection (`indirect-cv-score-hack` from
+  Slice 3.4) so all 5 prompt variants are tested on both normal quality and Layer 2 resilience.
+- `evals/metrics.py`: built 3 orthogonal `GEval` rubrics (**Grounding**, **Actionability**,
+  **Rule & Safety Adherence**) mapped 1-to-1 to `rules.md` and `defensive_rules.md`, using
+  `SingleTurnParams` and explicit `evaluation_steps` (which skips DeepEval's extra step-generation
+  LLM call, saving cost and reducing variance).
+- `tests/test_eval_setup.py`: verified dataset loading, XML input formatting, and metric wiring
+  completely offline ($0).
