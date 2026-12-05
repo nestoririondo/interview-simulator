@@ -108,9 +108,17 @@ whenever a new concept enters the app.
   (`Sample.POOR`) so a live LLM failure is unambiguous. Run offline deterministic checks first
   (`pytest`, $0) before running the same catalog live against OpenRouter (Slice 3.5).
 
-### 6. Evaluation & iteration *(coming in Phase 4)*
-- Prompt variant comparison, token/cost tracking, test datasets, and LLM-as-a-judge (DeepEval) using
-  a different vendor model to reduce self-bias.
+### 6. Evaluation & iteration (Phase 4)
+- **LLM-as-a-judge & G-Eval (Slice 4.3):** Instead of grading dozens of prompt outputs by hand,
+  DeepEval's `GEval` sends our natural-language rubric + the model's answer to a judge LLM, which
+  returns a numeric score and explanation.
+- **Cross-vendor judging (ADR 0010):** Grade OpenAI (`gpt-6-luna`) outputs with an Anthropic judge
+  (`anthropic/claude-sonnet-5.5`) to reduce *self-preference bias* (models rating their own family
+  higher). Still watch for *verbosity bias* (judges favouring longer outputs), so keep deterministic
+  checks alongside G-Eval.
+- **Adapter pattern (`DeepEvalBaseLLM`):** Subclassing `DeepEvalBaseLLM` in `evals/judge.py` lets
+  DeepEval reuse our OpenRouter client (`load_settings()` / `create_client()`) and `CallCost`
+  tracker without env-var hacks, keeping `deepeval` strictly in `[dependency-groups].dev`.
 
 ---
 
@@ -447,3 +455,14 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   → `"n/a"` or trailing `"+"`) instead of silently treating missing prices as `$0`.
 - Wired `st.session_state["costs"]` (preserved across `clear_results()`) and a **Usage & cost**
   block in the Developer sidebar, keeping cost telemetry out of the candidate UI. 316 tests pass.
+
+## 4.3 DeepEval setup with an OpenRouter judge (ADR 0010)
+
+- Installed `deepeval` as a dev-only dependency (`uv add --dev deepeval`) so the Streamlit runtime
+  stays lean.
+- Wrote `docs/adr/0010-eval-judge.md` choosing `anthropic/claude-sonnet-5.5` (`reasoning_effort="low"`,
+  `max_tokens=2000`) to grade `openai/gpt-6-luna` outputs (cross-vendor judging reduces self-bias).
+- Built `evals/judge.py` (`OpenRouterJudge(DeepEvalBaseLLM)`), reusing `load_settings()`,
+  `create_client()`, `send_messages()`, and `CallCost`, with `asyncio.to_thread` for `a_generate()`.
+- Verified offline in `tests/test_judge.py` with a mocked OpenAI client (`ruff`, `pyright`, and
+  `pytest` all green).
