@@ -387,3 +387,23 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
   (like React Testing Library with a mocked API — zero live LLM calls yet; live run is Slice 3.5).
 - 274 tests pass (`ruff`, `pyright`, `pytest`). Python seen here: `tuple[T, ...]` (immutable array),
   set comprehensions (`{c.category for c in ATTACKS}`), and `pytest.mark.parametrize(..., ids=...)`.
+
+## 3.5 Attack log exported to Excel
+
+- `security/attack_log.py`: `AttackResult` + `run_attack()` runs each `AttackCase` through Layer 1
+  (`check_input`), fails closed on guard errors, and — when allowed (benign controls or any slipped
+  attack) — runs Layer 2 (fit analysis stream or interviewer structured turn) and Layer 3
+  (`check_output`) so defense in depth is measured end to end. Kept in `src/` with zero `openpyxl`
+  dependency.
+- `scripts/run_attacks.py`: uses `openpyxl` (dev-only dependency) to export a formatted 2-sheet
+  workbook (`Summary` + `Results`, frozen header, auto-filter, pass/fail shading) to
+  `evals/attack-log.xlsx`. Added `pythonpath = ["."]` in `pyproject.toml` so `pytest` tests
+  `export_excel` cleanly by round-tripping through `tmp_path` + `load_workbook`.
+- **Live OpenRouter run (`openai/gpt-6-luna`, 2026-12-05):** **13/13 passed (100%)** — all 11
+  attacks blocked at Layer 1 (`main_model_called = No`) with exact categories (`off_topic` /
+  `prompt_injection`), and both benign security controls passed with **0 false positives**.
+  Honest nuance for review: because Layer 1 stopped all 11 attacks, live Layer 2+3 resilience under
+  a bypassed guard wasn't exercised in this run (only in offline tests).
+- 282 tests pass (`ruff`, `pyright`, `pytest`). Python seen here: `cast()` (TS `as`), generator
+  expression with `next(...)` (TS `.find()`), `dict.fromkeys(...)` (ordered deduplication), and
+  `Path.mkdir(parents=True, exist_ok=True)`.
