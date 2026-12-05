@@ -53,6 +53,33 @@ Every reply goes through the output checks before it is shown or saved. The stre
 the exception: images are neutralised live, but the canary is checked only when the stream ends
 (see [limitations](limitations.md)).
 
+## Defences
+
+Job descriptions, CVs and chat answers are untrusted, so an attack has to get past three layers.
+Smaller hardening steps sit around them. Code paths are under `src/interview_sim/`, tests under
+`tests/`.
+
+| Defence | Where | What it stops | Proof |
+|---|---|---|---|
+| **Layer 1:** input guard, a cheap classifier pinned to Luna at low effort | `security/guard.py` | Off-topic input and injections, before the main model sees them | ADR 0008; `test_app.py::test_blocked_documents_never_reach_the_main_model` |
+| Layer 1 fails closed: if the guard call fails, nothing is sent | `ui/app.py` (`guard`) | Getting past the guard by breaking it | `test_app.py::test_failed_guard_blocks_the_call_and_offers_to_try_again` |
+| A blocked answer is dropped from the chat history | `ui/app.py` (`reply_to_chat`) | A blocked message reaching the interviewer or the scorecard later | `test_app.py::test_blocked_answer_is_removed_and_not_answered` |
+| **Layer 2:** defensive rules in every system prompt | `prompts/security/defensive_rules.md` | Instructions inside the input overriding the app's rules | `test_security.py::test_all_prompt_builders_include_defensive_rules_and_canary` |
+| Layer 2: untrusted text wrapped in XML tags, with matching tags escaped | `security/delimiters.py` | Input closing the tag and posing as instructions | `test_security.py::test_prompt_builders_escape_tag_breakouts` |
+| **Layer 3:** canary check on every reply and the scorecard | `security/output.py` | Showing a leaked system prompt (the streamed analysis is checked late, see [limitations](limitations.md)) | ADR 0009; `test_output.py::test_leaked_output_is_withheld_and_logged_safely` |
+| Layer 3: markdown images turned into text, also across stream chunks | `security/output.py` | Data leaking through an image URL the browser fetches on its own | `test_output.py::test_neutralise_stream_catches_images_split_across_chunks` |
+| Strict JSON schemas (`extra="forbid"`), validated with Pydantic | `domain/`, `security/guard.py` | Malformed or extra fields in model answers | `test_guard.py::test_schema_is_strict_and_has_no_allowed_field` |
+| JD and CV 100–15,000 characters, answers up to 1,500, checked in code | `domain/documents.py`, `ui/app.py` | Huge inputs and costs; browser limits can be bypassed | ADR 0007; `test_app.py::test_too_long_answer_is_refused_without_a_call` |
+| Persona, difficulty, prompt variant and sample re-checked as enums | `domain/`, `ui/app.py` | Forged browser values, such as a sample name `../../.env` | `test_interview.py::test_unknown_value_is_refused`, `test_app.py::test_unknown_sample_is_refused` |
+| 4-question cap and a hard limit of 20 interviewer messages | `domain/interview.py` | An interview, and its cost, that never ends | ADR 0007; `test_interview.py::test_limits_match_adr_0007` |
+| Controls disabled during a call | `ui/app.py` (`main`) | One click causing two paid calls | `test_app.py::test_button_is_disabled_during_the_call` |
+| Logs hold event types only; the image log keeps only the host | `ui/app.py`, `security/output.py` | Personal data from CVs ending up in logs | `test_output.py::test_neutralise_images_removes_image_and_logs_only_host` |
+| `Documents` hides its text from `repr` | `domain/documents.py` | CV text in tracebacks and debug output | No test |
+| Secrets only in `.env`, the key hidden when settings are printed, too-short canaries refused | `config.py`, `scripts/raw_call.py` | Leaking the API key, or a canary weak enough to appear by chance | `test_config.py::test_key_is_hidden_when_printed`, `test_config.py::test_too_short_canary_is_refused` |
+
+The live attack run (`scripts/run_attacks.py`) sends 13 synthetic cases, 11 attacks and 2 benign
+controls, through all three layers and records each layer's result in `evals/attack-log.xlsx`.
+
 ## State
 
 Streamlit reruns the whole script on every interaction, so everything that must survive lives in

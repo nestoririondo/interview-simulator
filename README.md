@@ -44,10 +44,15 @@ your own documents.
 - **Structured scorecard** validated with Pydantic.
 - **Developer sidebar**, kept apart from the user experience: model choice, reasoning effort,
   verbosity, max tokens, prompt variant, plus live token usage and USD cost per call and per session.
-- **Layered prompt-injection defence**: delimiters around untrusted input, a defensive system
-  prompt, a cheap input guard before the main call, and deterministic output checks (canary leak
-  check and markdown image neutraliser). The guard always runs on `openai/gpt-6-luna` at low effort,
-  whatever the sidebar says, so its cost does not grow with the main model.
+- **Three-layer prompt-injection defence**:
+  1. A cheap input guard before the main call. It fails closed, and it always runs on
+     `openai/gpt-6-luna` at low effort, whatever the sidebar says, so its cost does not grow with
+     the main model.
+  2. A defensive system prompt, with untrusted input wrapped in escaped XML delimiters.
+  3. Deterministic output checks in code: a canary leak check and a markdown image neutraliser.
+
+  Every defence, with where it lives and the test that proves it, is listed in
+  [`docs/architecture.md`](docs/architecture.md#defences).
 - **Prompt evaluation** with LLM-as-a-judge (DeepEval G-Eval) comparing the five fit-analysis
   prompts.
 
