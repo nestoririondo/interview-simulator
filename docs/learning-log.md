@@ -24,9 +24,18 @@ whenever a new concept enters the app.
 - **Composable prompt fragments:** Separate stable rules from variable parts (e.g., interviewer
   `persona` × `difficulty` fragments, shared `defensive_rules.md` appended to every system prompt)
   so there is one source of truth instead of copy-pasted instructions that drift apart.
-- **Prompting techniques (expanded in Phase 4):** Zero-shot (clear rules, no examples), few-shot
-  (2–5 input/output pairs for tricky formats or edge cases), chain-of-thought (step-by-step
-  reasoning), and role/persona framing.
+- **Prompting techniques (Slice 4.1):** Controlled A/B comparison where only the system prompt
+  changes while shared grounding (`rules.md`), defensive rules (`defensive_rules.md`), and the user
+  message stay identical:
+  - *Zero-shot:* Clear task instructions with no examples (lowest token baseline).
+  - *Few-shot:* Adds 2 short, off-domain examples so the model mimics grounding and tone without
+    copying domain jargon (costs extra input tokens).
+  - *Chain-of-thought:* Explicit step-by-step verification before summarising (costs extra output
+    tokens; may overlap with built-in `reasoning_effort` on reasoning models).
+  - *Role / persona:* Vivid character framing (Noir detective) shaping tone and prioritisation,
+    testing whether strong style helps or hurts clarity/grounding.
+  - *Prompt-enforced structured output:* Fixed Markdown schema (snapshot metadata, closed-enum
+    matrix, prep checklist) that streams cleanly, unlike API-enforced JSON Schema + Pydantic.
 
 ### 3. Output shapes: streaming text vs. structured JSON
 - **Streamed text:** Best when a human reads prose live (fit analysis) — feels fast, but the app
@@ -407,3 +416,20 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - 282 tests pass (`ruff`, `pyright`, `pytest`). Python seen here: `cast()` (TS `as`), generator
   expression with `next(...)` (TS `.find()`), `dict.fromkeys(...)` (ordered deduplication), and
   `Path.mkdir(parents=True, exist_ok=True)`.
+
+## 4.1 Fit-analysis prompt variants and dev sidebar selector
+
+- Split shared grounding rules into `prompts/fit_analysis/rules.md` and created 5 distinct system
+  prompt variants under `prompts/fit_analysis/system/` (`zero_shot`, `few_shot`,
+  `chain_of_thought`, `role_persona`, `structured_output`), each logged with a pre-test hypothesis
+  in `docs/prompts.md`.
+- `FitAnalysisVariant(StrEnum)` acts as the single source of truth: `build_messages()` validates
+  `FitAnalysisVariant(variant)` at runtime before touching the filesystem, and `test_prompts.py`
+  asserts the enum matches the `.md` files 1-to-1 and automatically runs all prompt tests for every
+  member via `@pytest.mark.parametrize("variant", FitAnalysisVariant)` (like Vitest `test.each`).
+- Wired a `Fit analysis prompt` `st.sidebar.selectbox` (`key="fit_variant"`) into `ui/app.py`,
+  disabled during calls alongside the other dev controls, and validated with `FitAnalysisVariant(...)`
+  before calling `build_messages()`.
+- Distinguishing **soft** (prompt-enforced Markdown schema, streamable) vs. **hard** (API-enforced
+  JSON Schema + Pydantic, non-streamable) structured output keeps all 5 variants a clean,
+  prompt-only experiment.

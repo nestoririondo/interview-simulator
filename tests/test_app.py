@@ -23,6 +23,7 @@ from interview_sim.domain.samples import Sample, load_sample
 from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm import client
 from interview_sim.llm.client import EmptyAnswerError, InvalidAnswerError, Reply
+from interview_sim.prompts.fit_analysis import FitAnalysisVariant, build_messages
 from interview_sim.prompts.interview import closing_message, system_prompt
 from interview_sim.security import guard
 from interview_sim.security.delimiters import wrap_untrusted
@@ -186,9 +187,25 @@ def test_dev_settings_are_disabled_during_the_call(
     for widget in ("selectbox", "number_input"):
         monkeypatch.setattr(st.sidebar, widget, recorder(getattr(st.sidebar, widget)))
     submit(app)
-    keys = ["model", "reasoning_effort", "max_tokens", "verbosity"]
+    keys = ["model", "reasoning_effort", "max_tokens", "verbosity", "fit_variant"]
     sidebar = [entry for entry in drawn if entry[0] in keys]
     assert sidebar == [(key, True, 0) for key in keys] + [(key, False, 1) for key in keys]
+
+
+def test_default_fit_variant_is_zero_shot(model: FakeModel, app: AppTest) -> None:
+    submit(app)
+    assert model.messages == build_messages(
+        Documents(VALID, VALID), canary=CANARY, variant=FitAnalysisVariant.ZERO_SHOT
+    )
+
+
+@pytest.mark.parametrize("variant", FitAnalysisVariant)
+def test_chosen_fit_variant_is_sent_in_system_prompt(
+    model: FakeModel, app: AppTest, variant: FitAnalysisVariant
+) -> None:
+    app.selectbox(key="fit_variant").set_value(variant).run()
+    submit(app)
+    assert model.messages == build_messages(Documents(VALID, VALID), canary=CANARY, variant=variant)
 
 
 def test_reruns_do_not_pay_again(model: FakeModel, app: AppTest) -> None:

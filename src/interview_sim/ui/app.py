@@ -32,7 +32,7 @@ from interview_sim.llm.client import (
     send_structured,
     stream_messages,
 )
-from interview_sim.prompts.fit_analysis import build_messages
+from interview_sim.prompts.fit_analysis import FitAnalysisVariant, build_messages
 from interview_sim.prompts.interview import build_messages as interview_messages
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
 from interview_sim.security.guard import GuardVerdict, check_input
@@ -48,6 +48,14 @@ SAMPLE_LABELS = {
     Sample.STRONG: "Strong match",
     Sample.PARTIAL: "Partial match",
     Sample.POOR: "Poor match (career change)",
+}
+
+VARIANT_LABELS = {
+    FitAnalysisVariant.ZERO_SHOT: "Zero-shot",
+    FitAnalysisVariant.FEW_SHOT: "Few-shot",
+    FitAnalysisVariant.CHAIN_OF_THOUGHT: "Chain-of-thought",
+    FitAnalysisVariant.ROLE_PERSONA: "Role / persona (Noir detective)",
+    FitAnalysisVariant.STRUCTURED_OUTPUT: "Structured output (Markdown)",
 }
 
 logger = logging.getLogger(__name__)
@@ -114,6 +122,13 @@ def show_dev_settings(*, disabled: bool) -> None:
         VERBOSITIES,
         index=VERBOSITIES.index("medium"),
         key="verbosity",
+        disabled=disabled,
+    )
+    st.sidebar.selectbox(
+        "Fit analysis prompt",
+        list(FitAnalysisVariant),
+        key="fit_variant",
+        format_func=lambda variant: VARIANT_LABELS[variant],
         disabled=disabled,
     )
 
@@ -186,7 +201,11 @@ def analyse(documents: Documents) -> list[str]:
     verdict, errors = guard(f"Job description:\n{documents.job_description}\n\nCV:\n{documents.cv}")
     if verdict is None or not verdict.allowed:
         return errors
-    reply, errors = ask_model(build_messages(documents, canary=canary), "Analysing your fit...")
+    # FitAnalysisVariant(...) rejects forged browser values before they reach the file loader.
+    variant = FitAnalysisVariant(st.session_state["fit_variant"])
+    reply, errors = ask_model(
+        build_messages(documents, canary=canary, variant=variant), "Analysing your fit..."
+    )
     if reply is not None:
         # Checked after the stream ends (ADR 0009): replaces the saved reply if the canary leaked.
         st.session_state["analysis"] = replace(reply, text=check_output(reply.text, canary=canary))

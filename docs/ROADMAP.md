@@ -44,7 +44,7 @@ refined when that phase starts.
 
 ## Phase 4: Prompt lab and evals (2h)
 
-- [ ] 4.1 Five variants of the fit analysis system prompt as files (zero-shot, few-shot,
+- [x] 4.1 Five variants of the fit analysis system prompt as files (zero-shot, few-shot,
       chain-of-thought, role/persona, structured output) and a selector in the dev sidebar. All
       variants share one user message, so only the system prompt changes.
 - [ ] 4.2 Cost per call and per session, from OpenRouter pricing

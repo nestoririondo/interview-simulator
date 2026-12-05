@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import cast
 
 import pytest
 from openai.types.chat import ChatCompletionMessageParam
@@ -6,7 +7,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from interview_sim.domain.documents import Documents
 from interview_sim.domain.interview import MAX_QUESTIONS, Difficulty, Persona, TurnKind
 from interview_sim.prompts import loader
-from interview_sim.prompts.fit_analysis import build_messages
+from interview_sim.prompts.fit_analysis import FitAnalysisVariant, build_messages
 from interview_sim.prompts.interview import closing_message, system_prompt
 from interview_sim.prompts.loader import PROMPTS_DIR, PromptError, render_prompt
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
@@ -46,12 +47,12 @@ def test_values_must_match_the_blanks(prompts_dir: Path, values: dict[str, str])
         render_prompt("cv", **values)
 
 
-def test_zero_shot_exists() -> None:
-    assert "zero_shot" in VARIANTS
+def test_fit_analysis_variants_match_prompt_files() -> None:
+    assert set(VARIANTS) == set(FitAnalysisVariant)
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
-def test_documents_go_only_in_the_user_message(variant: str) -> None:
+@pytest.mark.parametrize("variant", FitAnalysisVariant)
+def test_documents_go_only_in_the_user_message(variant: FitAnalysisVariant) -> None:
     jd, cv = "Pays $90k {remote}", "I know $job_description"
     system, user = build_messages(Documents(jd, cv), canary=CANARY, variant=variant)
 
@@ -60,6 +61,24 @@ def test_documents_go_only_in_the_user_message(variant: str) -> None:
     assert user.get("content") == (
         f"<job_description>\n{jd}\n</job_description>\n\n<cv>\n{cv}\n</cv>"
     )
+
+
+@pytest.mark.parametrize("variant", FitAnalysisVariant)
+def test_every_fit_variant_inherits_shared_and_defensive_rules(variant: FitAnalysisVariant) -> None:
+    system, _ = build_messages(Documents("JD", "CV"), canary=CANARY, variant=variant)
+    content = str(system.get("content"))
+
+    assert render_prompt(f"fit_analysis/system/{variant}") in content
+    assert render_prompt("fit_analysis/rules") in content
+    assert render_prompt("security/defensive_rules", canary=CANARY) in content
+
+
+@pytest.mark.parametrize("bad_variant", ["unknown", "../user", ""])
+def test_unknown_fit_variant_is_rejected(bad_variant: str) -> None:
+    with pytest.raises(ValueError):
+        build_messages(
+            Documents("JD", "CV"), canary=CANARY, variant=cast(FitAnalysisVariant, bad_variant)
+        )
 
 
 @pytest.mark.parametrize("persona", Persona)
