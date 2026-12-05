@@ -13,6 +13,7 @@ from interview_sim.prompts.scorecard import build_messages as scorecard_messages
 from interview_sim.prompts.scorecard import transcript
 
 VARIANTS = sorted(path.stem for path in (PROMPTS_DIR / "fit_analysis/system").glob("*.md"))
+CANARY = "CANARY-fake-for-tests"
 
 
 @pytest.fixture
@@ -52,7 +53,7 @@ def test_zero_shot_exists() -> None:
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_documents_go_only_in_the_user_message(variant: str) -> None:
     jd, cv = "Pays $90k {remote}", "I know $job_description"
-    system, user = build_messages(Documents(jd, cv), variant=variant)
+    system, user = build_messages(Documents(jd, cv), canary=CANARY, variant=variant)
 
     assert (system["role"], user["role"]) == ("system", "user")
     assert jd not in str(system) and cv not in str(system)
@@ -66,7 +67,7 @@ def test_documents_go_only_in_the_user_message(variant: str) -> None:
 def test_interviewer_gets_the_chosen_persona_and_difficulty(
     persona: Persona, difficulty: Difficulty
 ) -> None:
-    prompt = system_prompt(persona, difficulty)
+    prompt = system_prompt(persona, difficulty, canary=CANARY)
 
     assert render_prompt(f"interview/persona/{persona}") in prompt
     assert render_prompt(f"interview/difficulty/{difficulty}") in prompt
@@ -77,7 +78,7 @@ def test_interviewer_gets_the_chosen_persona_and_difficulty(
 
 
 def test_interviewer_is_told_the_rules() -> None:
-    prompt = system_prompt(Persona.FRIENDLY, Difficulty.EASY)
+    prompt = system_prompt(Persona.FRIENDLY, Difficulty.EASY, canary=CANARY)
     assert f"You will ask {MAX_QUESTIONS} questions" in prompt
     assert "at most one follow-up" in prompt
     for kind in TurnKind:
@@ -99,7 +100,7 @@ CHAT: list[ChatCompletionMessageParam] = [
 
 def test_transcript_is_plain_text_in_one_user_message() -> None:
     documents = Documents(job_description="JD text", cv="CV text")
-    system, user = scorecard_messages(documents, CHAT)
+    system, user = scorecard_messages(documents, CHAT, canary=CANARY)
     content = str(user.get("content"))
 
     assert system["role"] == "system"

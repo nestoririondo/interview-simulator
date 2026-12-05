@@ -1,6 +1,7 @@
 """The Streamlit page. Run it with: uv run streamlit run src/interview_sim/ui/app.py"""
 
 import logging
+from dataclasses import replace
 from typing import TypedDict
 
 import streamlit as st
@@ -8,7 +9,7 @@ from openai import OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel
 
-from interview_sim.config import ConfigError, load_settings
+from interview_sim.config import ConfigError, load_canary, load_settings
 from interview_sim.domain.documents import Documents
 from interview_sim.domain.interview import (
     MAX_QUESTIONS,
@@ -32,9 +33,10 @@ from interview_sim.llm.client import (
     stream_messages,
 )
 from interview_sim.prompts.fit_analysis import build_messages
-from interview_sim.prompts.interview import closing_message, system_prompt
-from interview_sim.prompts.loader import render_prompt
+from interview_sim.prompts.interview import build_messages as interview_messages
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
+from interview_sim.security.guard import GuardVerdict, check_input
+from interview_sim.security.output import check_output, check_scorecard, neutralise_stream
 
 # The models the course allows. The first one is the default.
 MODELS = ["openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"]
@@ -167,12 +169,46 @@ def submit(documents: Documents) -> None:
     st.session_state["errors"] = errors
 
 
+def canary_or_error() -> tuple[str | None, list[str]]:
+    """Read PROMPT_CANARY, or return the config error message to show the user (ADR 0009)."""
+    try:
+        return load_canary(), []
+    except ConfigError as error:
+        return None, [explain(error)]
+
+
 def analyse(documents: Documents) -> list[str]:
     """Call the model, show the answer as it arrives, and save it. Return any errors."""
-    reply, errors = ask_model(build_messages(documents), "Analysing your fit...")
+    canary, errors = canary_or_error()
+    if canary is None:
+        return errors
+    # The guard sees both documents at once, labelled so it knows which part is which.
+    verdict, errors = guard(f"Job description:\n{documents.job_description}\n\nCV:\n{documents.cv}")
+    if verdict is None or not verdict.allowed:
+        return errors
+    reply, errors = ask_model(build_messages(documents, canary=canary), "Analysing your fit...")
     if reply is not None:
-        st.session_state["analysis"] = reply
+        # Checked after the stream ends (ADR 0009): replaces the saved reply if the canary leaked.
+        st.session_state["analysis"] = replace(reply, text=check_output(reply.text, canary=canary))
     return errors
+
+
+def guard(text: str) -> tuple[GuardVerdict | None, list[str]]:
+    """Check untrusted input before the main call (ADR 0008).
+
+    Returns the verdict, or None if the guard itself failed. A blocked verdict comes with its
+    reason as the error to show; a failed guard comes with the explained error (fail closed).
+    """
+    try:
+        with st.spinner("Checking your input..."):
+            verdict = check_input(create_client(load_settings()), text)
+    except MODEL_ERRORS as error:
+        return None, [explain(error)]
+    if verdict.allowed:
+        return verdict, []
+    # Only the category is logged: the input itself may hold personal data.
+    logger.warning("Input blocked by the guard: %s", verdict.category)
+    return verdict, [f"Not sent: {verdict.reason}"]
 
 
 def ask_model(
@@ -182,8 +218,9 @@ def ask_model(
     try:
         with st.spinner(waiting):
             stream = stream_messages(create_client(load_settings()), messages, **dev_settings())
-            st.write_stream(stream)
-        return stream.reply, []
+            # Neutralise markdown images before Streamlit draws each chunk (ADR 0009).
+            shown_text = str(st.write_stream(neutralise_stream(stream)))
+        return replace(stream.reply, text=shown_text), []
     except MODEL_ERRORS as error:
         return None, [explain(error)]
 
@@ -327,6 +364,10 @@ def request_reply() -> None:
 
 def reply_to_chat() -> None:
     """Send the documents and the whole chat (ADR 0007), then save the interviewer's reply."""
+    canary, errors = canary_or_error()
+    if canary is None:
+        st.session_state["chat_errors"] = errors
+        return
     documents: Documents = st.session_state["documents"]
     # Persona(...) and Difficulty(...) reject unknown values, because the browser can forge them.
     persona = Persona(st.session_state["persona"])
@@ -335,27 +376,28 @@ def reply_to_chat() -> None:
     chat: list[ChatCompletionMessageParam] = st.session_state.setdefault("chat", [])
     # One kind per interviewer message. Kept apart from chat, which goes to the API as it is.
     kinds: list[TurnKind] = st.session_state.setdefault("turn_kinds", [])
+    if chat and chat[-1]["role"] == "user":
+        verdict, errors = guard(str(chat[-1]["content"]))
+        if verdict is not None and not verdict.allowed:
+            # Removed, so a blocked answer never reaches the interviewer or the scorecard.
+            chat.pop()
+        if errors:
+            # A failed guard keeps the answer, so "Try again" checks it again (fail closed).
+            st.session_state["chat_errors"] = errors
+            return
     closing = should_close(kinds)
-    # The documents are untrusted, so they go in a user message and never in the system one.
-    messages: list[ChatCompletionMessageParam] = [
-        {"role": "system", "content": system_prompt(persona, difficulty)},
-        {
-            "role": "user",
-            "content": render_prompt(
-                "fit_analysis/user", job_description=documents.job_description, cv=documents.cv
-            ),
-        },
-        *chat,
-        # After the whole chat, so it is the last thing the model reads.
-        *([closing_message()] if closing else []),
-    ]
+    messages = interview_messages(
+        documents, chat, persona, difficulty, canary=canary, closing=closing
+    )
+    text: str | None = None
     with st.chat_message("assistant"):
         turn, errors = ask_structured(messages, InterviewerTurn, "Thinking...")
         if turn is not None:
-            st.markdown(turn.message)
-    if turn is not None:
+            text = check_output(turn.message, canary=canary)
+            st.markdown(text)
+    if turn is not None and text is not None:
         # The model gets back only the text it said, not the JSON around it.
-        chat.append({"role": "assistant", "content": turn.message})
+        chat.append({"role": "assistant", "content": text})
         kinds.append(turn.kind)
         st.session_state["over"] = closing
         # The goodbye is saved, so the next run asks for the scorecard (ADR 0007).
@@ -407,10 +449,16 @@ def request_scorecard() -> None:
 
 def score_interview() -> None:
     """A new conversation with the assessor, not the interviewer's (prompts/scorecard)."""
-    messages = scorecard_messages(st.session_state["documents"], st.session_state["chat"])
+    canary, errors = canary_or_error()
+    if canary is None:
+        st.session_state["scorecard_errors"] = errors
+        return
+    messages = scorecard_messages(
+        st.session_state["documents"], st.session_state["chat"], canary=canary
+    )
     scorecard, errors = ask_structured(messages, Scorecard, "Writing your scorecard...")
     if scorecard is not None:
-        st.session_state["scorecard"] = scorecard
+        st.session_state["scorecard"] = check_scorecard(scorecard, canary=canary)
     st.session_state["scorecard_errors"] = errors
 
 

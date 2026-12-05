@@ -31,8 +31,10 @@ This is the most important section.
   the files and run ruff, pyright and pytest to check them.
 - **Decisions:** give the options with trade-offs and recommend one. Write or update an ADR once
   I've decided.
-- **Learning log:** after each slice, append 3–5 lines to `docs/learning-log.md` on what I should
-  now understand. It doubles as my review prep.
+- **Learning log:** after each slice, append 3–5 lines to the slice-by-slice section of
+  `docs/learning-log.md` on what I should now understand, **and** update the top-level **AI
+  engineering concept map** whenever a new concept or pattern is introduced (plain-language what,
+  why, and how so I can explain it to my team and in the review).
 - **End of phase:** ask me 1–2 short "check your understanding" questions, then stop and wait.
 - **Scope:** no features or dependencies beyond the current slice without asking.
 

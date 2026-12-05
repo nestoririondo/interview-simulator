@@ -16,5 +16,6 @@ def no_real_calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / "no.env")
     monkeypatch.delenv(config.API_KEY_VAR, raising=False)
+    monkeypatch.delenv(config.CANARY_VAR, raising=False)
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)

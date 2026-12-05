@@ -35,11 +35,12 @@ refined when that phase starts.
 
 ## Phase 3: Security (1.5h)
 
-- [ ] 3.1 Defensive system prompt, XML delimiters around untrusted input, refusal behaviour
-- [ ] 3.2 Cheap guard/classifier call before the main call, with an ADR
-- [ ] 3.3 Output checks
-- [ ] 3.4 Attack list as test cases: off-topic, direct injection, injection inside a JD or CV
-- [ ] 3.5 Attack log exported to Excel
+- [x] 3.1 Defensive system prompt, XML delimiters around untrusted input, refusal behaviour
+- [x] 3.2 Cheap guard/classifier call before the main call, with an ADR
+- [x] 3.3a Output checks: canary from the environment, checked on every reply (ADR 0009)
+- [x] 3.3b Output checks: markdown image neutraliser, including across stream chunks (ADR 0009)
+- [x] 3.4 Attack list as test cases: off-topic, direct injection, injection inside a JD or CV
+- [x] 3.5 Attack log exported to Excel
 
 ## Phase 4: Prompt lab and evals (2h)
 
