@@ -60,7 +60,7 @@ refined when that phase starts.
       under "How it works". `docs/architecture.md` keeps the module table and links to it.
 - [x] 5.3 Known weaknesses and possible improvements. Full list in `docs/limitations.md` (why each
       matters, how to fix it). The top 4–5 go in the README as one-liners, worded like the headings.
-- [ ] 5.4 Scripted demo: happy path, off-topic, injection. Script in `docs/demo.md`, one line and a
+- [x] 5.4 Scripted demo: happy path, off-topic, injection. Script in `docs/demo.md`, one line and a
       link in the README.
 
 ## Course requirements
