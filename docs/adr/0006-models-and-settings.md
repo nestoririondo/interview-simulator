@@ -1,7 +1,8 @@
 # 0006. Models and settings
 
-**Status:** accepted, 2026-12-01. Temperature tested on Luna in slice 0.5. The judge is provisional
-until Phase 4.
+**Status:** accepted, 2026-12-01. Temperature tested on Luna in slice 0.5. Amended 2026-12-05: the
+judge choice was provisional until Phase 4 and is now settled in
+[ADR 0010](0010-eval-judge.md) (Sonnet 5.5, as planned here).
 
 ## Context
 
