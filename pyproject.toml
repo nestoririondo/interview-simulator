@@ -15,6 +15,7 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = [
+    "deepeval>=4.3.7",
     "httpx>=0.29.0",
     "openpyxl>=3.1.5",
     "pyright>=1.1.414",
@@ -40,9 +41,10 @@ select = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = ["-p", "no:deepeval"]
 
 [tool.pyright]
-include = ["src", "tests", "scripts"]
+include = ["src", "tests", "scripts", "evals"]
 typeCheckingMode = "basic"
 pythonVersion = "3.13"
 venvPath = "."

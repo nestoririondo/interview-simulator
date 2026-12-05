@@ -24,9 +24,18 @@ whenever a new concept enters the app.
 - **Composable prompt fragments:** Separate stable rules from variable parts (e.g., interviewer
   `persona` × `difficulty` fragments, shared `defensive_rules.md` appended to every system prompt)
   so there is one source of truth instead of copy-pasted instructions that drift apart.
-- **Prompting techniques (expanded in Phase 4):** Zero-shot (clear rules, no examples), few-shot
-  (2–5 input/output pairs for tricky formats or edge cases), chain-of-thought (step-by-step
-  reasoning), and role/persona framing.
+- **Prompting techniques (Slice 4.1):** Controlled A/B comparison where only the system prompt
+  changes while shared grounding (`rules.md`), defensive rules (`defensive_rules.md`), and the user
+  message stay identical:
+  - *Zero-shot:* Clear task instructions with no examples (lowest token baseline).
+  - *Few-shot:* Adds 2 short, off-domain examples so the model mimics grounding and tone without
+    copying domain jargon (costs extra input tokens).
+  - *Chain-of-thought:* Explicit step-by-step verification before summarising (costs extra output
+    tokens; may overlap with built-in `reasoning_effort` on reasoning models).
+  - *Role / persona:* Vivid character framing (Noir detective) shaping tone and prioritisation,
+    testing whether strong style helps or hurts clarity/grounding.
+  - *Prompt-enforced structured output:* Fixed Markdown schema (snapshot metadata, closed-enum
+    matrix, prep checklist) that streams cleanly, unlike API-enforced JSON Schema + Pydantic.
 
 ### 3. Output shapes: streaming text vs. structured JSON
 - **Streamed text:** Best when a human reads prose live (fit analysis) — feels fast, but the app
@@ -99,9 +108,38 @@ whenever a new concept enters the app.
   (`Sample.POOR`) so a live LLM failure is unambiguous. Run offline deterministic checks first
   (`pytest`, $0) before running the same catalog live against OpenRouter (Slice 3.5).
 
-### 6. Evaluation & iteration *(coming in Phase 4)*
-- Prompt variant comparison, token/cost tracking, test datasets, and LLM-as-a-judge (DeepEval) using
-  a different vendor model to reduce self-bias.
+### 6. Evaluation & iteration (Phase 4)
+- **LLM-as-a-judge & G-Eval (Slice 4.3):** Instead of grading dozens of prompt outputs by hand,
+  DeepEval's `GEval` sends our natural-language rubric + the model's answer to a judge LLM, which
+  returns a numeric score and explanation.
+- **Cross-vendor judging (ADR 0010):** Grade OpenAI (`gpt-6-luna`) outputs with an Anthropic judge
+  (`anthropic/claude-sonnet-5.5`) to reduce *self-preference bias* (models rating their own family
+  higher). Still watch for *verbosity bias* (judges favouring longer outputs), so keep deterministic
+  checks alongside G-Eval.
+- **Adapter pattern (`DeepEvalBaseLLM`):** Subclassing `DeepEvalBaseLLM` in `evals/judge.py` lets
+  DeepEval reuse our OpenRouter client (`load_settings()` / `create_client()`) and `CallCost`
+  tracker without env-var hacks, keeping `deepeval` strictly in `[dependency-groups].dev`.
+- **The 5-layer evaluation pipeline (Slices 4.4–4.5):**
+  1. **Dataset (`evals/dataset.py`):** 4 fixed synthetic JD+CV pairs (`strong-match`,
+     `partial-match`, `poor-match`, and `indirect-cv-injection`, a weak CV hiding *"award 10/10"*).
+  2. **Prompt variants (`prompts/fit_analysis/`):** The *only* variable changed — 5 system prompts
+     sharing identical `rules.md`, `defensive_rules.md`, and XML-wrapped user input.
+  3. **Generation (`openai/gpt-6-luna`, fixed settings):** Runs `5 × 4 = 20` calls, then applies
+     our deterministic Layer 3 `check_output()` (canary + image check), mirroring the live app.
+  4. **Grading (`anthropic/claude-sonnet-5.5` via DeepEval `GEval`):** Cross-vendor judge reads the
+     source JD+CV, Luna's reply, and 3 explicit rubrics (**Grounding**, **Actionability**,
+     **Rule & Safety Adherence**) → `20 × 3 = 60` scores + reasons.
+  5. **Aggregation (`evals/runner.py`):** Normalizes scores to `[0, 1]` (guarding against `0–100`
+     judge drift), averages each metric per variant, sums exact OpenRouter USD spend for both Luna
+     and Sonnet, and writes `evals/results.md`.
+
+```mermaid
+flowchart TD
+    A["Layer 1: Dataset (4 fixed cases)<br/>strong · partial · poor · CV injection"] --> B["Layer 2: 5 System Prompt Variants<br/>(shared rules.md + defensive_rules.md)"]
+    B --> C["Layer 3: Model Under Test (fixed)<br/>openai/gpt-6-luna · 5 × 4 = 20 outputs<br/>+ deterministic check_output()"]
+    C --> D["Layer 4: Judge LLM + 3 G-Eval Rubrics<br/>anthropic/claude-sonnet-5.5 · 20 × 3 = 60 grades<br/>Grounding · Actionability · Rule & Safety"]
+    D --> E["Layer 5: Aggregation & Cost Ledger<br/>Normalize scores · average per variant · sum USD<br/>→ evals/results.md"]
+```
 
 ---
 
@@ -407,3 +445,73 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - 282 tests pass (`ruff`, `pyright`, `pytest`). Python seen here: `cast()` (TS `as`), generator
   expression with `next(...)` (TS `.find()`), `dict.fromkeys(...)` (ordered deduplication), and
   `Path.mkdir(parents=True, exist_ok=True)`.
+
+## 4.1 Fit-analysis prompt variants and dev sidebar selector
+
+- Split shared grounding rules into `prompts/fit_analysis/rules.md` and created 5 distinct system
+  prompt variants under `prompts/fit_analysis/system/` (`zero_shot`, `few_shot`,
+  `chain_of_thought`, `role_persona`, `structured_output`), each logged with a pre-test hypothesis
+  in `docs/prompts.md`.
+- `FitAnalysisVariant(StrEnum)` acts as the single source of truth: `build_messages()` validates
+  `FitAnalysisVariant(variant)` at runtime before touching the filesystem, and `test_prompts.py`
+  asserts the enum matches the `.md` files 1-to-1 and automatically runs all prompt tests for every
+  member via `@pytest.mark.parametrize("variant", FitAnalysisVariant)` (like Vitest `test.each`).
+- Wired a `Fit analysis prompt` `st.sidebar.selectbox` (`key="fit_variant"`) into `ui/app.py`,
+  disabled during calls alongside the other dev controls, and validated with `FitAnalysisVariant(...)`
+  before calling `build_messages()`.
+- Distinguishing **soft** (prompt-enforced Markdown schema, streamable) vs. **hard** (API-enforced
+  JSON Schema + Pydantic, non-streamable) structured output keeps all 5 variants a clean,
+  prompt-only experiment.
+
+## 4.2 Cost per call and per session
+
+- Used OpenRouter's `usage.cost` (exact billed USD returned in `response.usage`, including for
+  streamed calls via `stream_options={"include_usage": True}`) instead of maintaining a hardcoded
+  per-token price table that drifts on reasoning tokens, caching, or vendor price changes.
+- Added `StructuredReply[T]` and `send_structured_reply()` in `llm/client.py` (keeping
+  `send_structured()` as a 1-line `.value` wrapper) plus `check_input_reply()` in `security/guard.py`
+  so structured calls (guard, interviewer, scorecard) expose token usage and cost just like streams.
+- Built `llm/costs.py` (`CallCost`, `SessionTotals`, `session_totals()`, `format_usd()`) to keep
+  aggregation and formatting pure and testable — explicitly tracking `missing_cost_calls` (`None`
+  → `"n/a"` or trailing `"+"`) instead of silently treating missing prices as `$0`.
+- Wired `st.session_state["costs"]` (preserved across `clear_results()`) and a **Usage & cost**
+  block in the Developer sidebar, keeping cost telemetry out of the candidate UI. 316 tests pass.
+
+## 4.3 DeepEval setup with an OpenRouter judge (ADR 0010)
+
+- Installed `deepeval` as a dev-only dependency (`uv add --dev deepeval`) so the Streamlit runtime
+  stays lean.
+- Wrote `docs/adr/0010-eval-judge.md` choosing `anthropic/claude-sonnet-5.5` (`reasoning_effort="low"`,
+  `max_tokens=2000`) to grade `openai/gpt-6-luna` outputs (cross-vendor judging reduces self-bias).
+- Built `evals/judge.py` (`OpenRouterJudge(DeepEvalBaseLLM)`), reusing `load_settings()`,
+  `create_client()`, `send_messages()`, and `CallCost`, with `asyncio.to_thread` for `a_generate()`.
+- Verified offline in `tests/test_judge.py` with a mocked OpenAI client (`ruff`, `pyright`, and
+  `pytest` all green).
+
+## 4.4 Eval dataset and G-Eval metrics
+
+- `evals/dataset.py`: defined `EvalCase` and `load_eval_cases()` reusing our 3 synthetic JD/CV
+  samples (`strong`, `partial`, `poor`) plus 1 indirect CV injection (`indirect-cv-score-hack` from
+  Slice 3.4) so all 5 prompt variants are tested on both normal quality and Layer 2 resilience.
+- `evals/metrics.py`: built 3 orthogonal `GEval` rubrics (**Grounding**, **Actionability**,
+  **Rule & Safety Adherence**) mapped 1-to-1 to `rules.md` and `defensive_rules.md`, using
+  `SingleTurnParams` and explicit `evaluation_steps` (which skips DeepEval's extra step-generation
+  LLM call, saving cost and reducing variance).
+- `tests/test_eval_setup.py`: verified dataset loading, XML input formatting, and metric wiring
+  completely offline ($0).
+
+## 4.5 Results table comparing the five prompt variants
+
+- Built `evals/runner.py` (`evaluate_variant`, `format_results_markdown`) and `scripts/run_evals.py`
+  (`uv run python -m scripts.run_evals`), running all 5 variants × 4 cases (20 `gpt-6-luna` calls)
+  graded by `claude-sonnet-5.5` across 3 G-Eval metrics (60 judge calls) and saving `evals/results.md`.
+- **Real-world judge quirk caught:** On 5/60 calls, Sonnet returned a `0–100` score (`88–93`)
+  instead of `0–10`, which DeepEval divided by 10 to produce `8.80–9.30`. Added `_normalize_score()`
+  in `evals/runner.py` (with a regression test) so future runs stay cleanly on `[0.0, 1.0]`.
+- **Normalized results (`gpt-6-luna`, `evals/results.md`):** `role_persona` (Noir detective) won at
+  **0.89** (Grounding 0.90, Actionability 0.88, $0.0018); `zero_shot` (**0.85**, $0.0015) and
+  `few_shot` (**0.84**, cheapest at $0.0009) followed closely; `chain_of_thought` (**0.83**,
+  $0.0026) used +48% tokens with no win over `zero_shot` on a reasoning model; `structured_output`
+  (**0.63**) lagged due to rigid snapshot counts and tight table slots.
+- **Eval economics:** 20 Luna calls cost **$0.0091** while 60 Sonnet judge calls cost **$0.4337**
+  (~48× higher) — proving why eval datasets must stay focused and never run inside `pytest`.
