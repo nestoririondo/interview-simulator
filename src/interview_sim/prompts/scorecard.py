@@ -6,9 +6,10 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from interview_sim.domain.documents import Documents
 from interview_sim.prompts.loader import render_prompt
-from interview_sim.security.delimiters import escape_tag
+from interview_sim.security.delimiters import escape_tags
 
 SPEAKERS = {"assistant": "Interviewer", "user": "Candidate"}
+SCORECARD_TAGS = ("job_description", "cv", "transcript")
 
 
 def build_messages(
@@ -21,9 +22,9 @@ def build_messages(
     )
     user = render_prompt(
         "scorecard/user",
-        job_description=escape_tag("job_description", documents.job_description),
-        cv=escape_tag("cv", documents.cv),
-        transcript=escape_tag("transcript", transcript(chat)),
+        job_description=escape_tags(SCORECARD_TAGS, documents.job_description),
+        cv=escape_tags(SCORECARD_TAGS, documents.cv),
+        transcript=escape_tags(SCORECARD_TAGS, transcript(chat)),
     )
     return [
         {"role": "system", "content": system},

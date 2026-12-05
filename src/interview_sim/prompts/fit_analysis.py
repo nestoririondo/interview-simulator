@@ -4,7 +4,9 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from interview_sim.domain.documents import Documents
 from interview_sim.prompts.loader import render_prompt
-from interview_sim.security.delimiters import escape_tag
+from interview_sim.security.delimiters import escape_tags
+
+DOCUMENT_TAGS = ("job_description", "cv")
 
 
 def build_messages(
@@ -18,8 +20,8 @@ def build_messages(
     # The documents are untrusted, so they go in the user message and never in the system one.
     user = render_prompt(
         "fit_analysis/user",
-        job_description=escape_tag("job_description", documents.job_description),
-        cv=escape_tag("cv", documents.cv),
+        job_description=escape_tags(DOCUMENT_TAGS, documents.job_description),
+        cv=escape_tags(DOCUMENT_TAGS, documents.cv),
     )
     return [
         {"role": "system", "content": system},

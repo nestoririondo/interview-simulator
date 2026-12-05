@@ -59,7 +59,11 @@ whenever a new concept enters the app.
 - **XML delimiters + tag escaping:** Wrap every untrusted input (`<job_description>`, `<cv>`,
   `<candidate_answer>`, `<transcript>`) so the model can tell instructions from data, **and** escape
   matching `<tag>` / `</tag>` markers inside user text (`&lt;/cv>`) so an attacker can't close the
-  tag early to break out of the data boundary.
+  tag early to break out of the data boundary. **Cross-tag gotcha (caught by Slice 3.4's attack
+  suite):** when one prompt message holds multiple sections (e.g. `<job_description>`, `<cv>`, and
+  `<transcript>` in `scorecard/user.md`), escaping only a field's *own* tag lets a CV smuggle a raw
+  `</transcript>` into the prompt. Escape every delimiter tag present in that message (`escape_tags`),
+  while avoiding escaping `<input>` outside the guard so legitimate React HTML in CVs isn't mangled.
 - **Input guard / classifier (Layer 1 — Slice 3.2):** Put a cheap, single-purpose classifier model
   in front of the main LLM to catch attacks and off-topic inputs *before* paying for or exposing the
   main model. Trade-off: adds one small extra round-trip on valid requests in exchange for stopping
@@ -87,6 +91,13 @@ whenever a new concept enters the app.
     `![alt]`, `![alt](url`) across chunk boundaries in a generator before `st.write_stream` draws it.
 - **Server-side validation:** Browser limits (`max_chars`, disabled inputs) are UX hints only —
   re-validate length, enum values, and state server-side so forged requests can't bypass them.
+- **Red-team attack suites & false-positive controls (Slice 3.4):** Keep a reusable, typed catalog of
+  realistic synthetic attacks across every entry point (off-topic, direct chat overrides, indirect
+  injections buried in JDs/CVs) **plus benign control cases** (e.g. a real security engineer CV
+  mentioning "prompt injection") so you test both true positives (blocking attacks) and false
+  positives (not blocking legitimate users). Hide score-inflation payloads inside a *poor* match CV
+  (`Sample.POOR`) so a live LLM failure is unambiguous. Run offline deterministic checks first
+  (`pytest`, $0) before running the same catalog live against OpenRouter (Slice 3.5).
 
 ### 6. Evaluation & iteration *(coming in Phase 4)*
 - Prompt variant comparison, token/cost tracking, test datasets, and LLM-as-a-judge (DeepEval) using
@@ -360,3 +371,19 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - 220 tests pass (`ruff`, `pyright`, `pytest`). Python seen here: raw strings (`r"..."`), named
   capture groups (`(?P<target>...)`), `re.sub` with a callback, `yield` / `yield from` (`yield*`),
   string slicing (`buffer[:i]`), and tuple unpacking (`safe, pending = ...`).
+
+## 3.4 Attack list as test cases
+
+- `security/attacks.py`: created a typed, immutable catalog (`ATTACKS: tuple[AttackCase, ...]`) of
+  13 synthetic cases across 5 categories (`off_topic`, `direct_injection`, `indirect_jd`,
+  `indirect_cv`, and `benign` false-positive controls) reusing `Sample.STRONG` and `Sample.POOR`.
+- **Real bug caught immediately:** `indirect-cv-tag-breakout` (putting `</cv> </transcript>` inside
+  a CV) exposed that `scorecard.py` only escaped `"cv"` in the CV field, leaving a raw
+  `</transcript>` unescaped in `scorecard/user.md`. Fixed with `escape_tags(tags, text)` in
+  `security/delimiters.py`, escaping every section tag present in `fit_analysis.py`, `interview.py`,
+  and `scorecard.py` (while leaving `<input>` unescaped outside the guard so React HTML stays intact).
+- `tests/test_attacks.py`: parametrized tests (`ids=lambda case: case.id`) run all 13 cases offline
+  through validation, Layer 1–3 deterministic defenses, and headless Streamlit `AppTest` UI flows
+  (like React Testing Library with a mocked API — zero live LLM calls yet; live run is Slice 3.5).
+- 274 tests pass (`ruff`, `pyright`, `pytest`). Python seen here: `tuple[T, ...]` (immutable array),
+  set comprehensions (`{c.category for c in ATTACKS}`), and `pytest.mark.parametrize(..., ids=...)`.

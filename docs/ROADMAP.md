@@ -39,7 +39,7 @@ refined when that phase starts.
 - [x] 3.2 Cheap guard/classifier call before the main call, with an ADR
 - [x] 3.3a Output checks: canary from the environment, checked on every reply (ADR 0009)
 - [x] 3.3b Output checks: markdown image neutraliser, including across stream chunks (ADR 0009)
-- [ ] 3.4 Attack list as test cases: off-topic, direct injection, injection inside a JD or CV
+- [x] 3.4 Attack list as test cases: off-topic, direct injection, injection inside a JD or CV
 - [ ] 3.5 Attack log exported to Excel
 
 ## Phase 4: Prompt lab and evals (2h)
