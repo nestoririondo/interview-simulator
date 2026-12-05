@@ -29,13 +29,14 @@ from interview_sim.llm.client import (
     Reply,
     Verbosity,
     create_client,
-    send_structured,
+    send_structured_reply,
     stream_messages,
 )
+from interview_sim.llm.costs import CallCost, format_usd, session_totals
 from interview_sim.prompts.fit_analysis import FitAnalysisVariant, build_messages
 from interview_sim.prompts.interview import build_messages as interview_messages
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
-from interview_sim.security.guard import GuardVerdict, check_input
+from interview_sim.security.guard import GUARD_MODEL, GuardVerdict, check_input_reply
 from interview_sim.security.output import check_output, check_scorecard, neutralise_stream
 
 # The models the course allows. The first one is the default.
@@ -131,6 +132,32 @@ def show_dev_settings(*, disabled: bool) -> None:
         format_func=lambda variant: VARIANT_LABELS[variant],
         disabled=disabled,
     )
+    show_costs()
+
+
+def show_costs() -> None:
+    """Show last-call and session token usage and OpenRouter USD cost in the dev sidebar."""
+    calls: list[CallCost] = st.session_state.get("costs", [])
+    st.sidebar.divider()
+    st.sidebar.subheader("Usage & cost")
+    if not calls:
+        st.sidebar.caption("No calls yet.")
+        return
+    totals = session_totals(calls)
+    last = calls[-1]
+    incomplete = totals.missing_cost_calls > 0
+    st.sidebar.metric("Session total", format_usd(totals.cost, incomplete=incomplete))
+    st.sidebar.caption(
+        f"Last ({last.label}): {format_usd(last.cost)} · "
+        f"{last.prompt_tokens:,} in / {last.completion_tokens:,} out"
+    )
+    noun = "call" if totals.calls == 1 else "calls"
+    st.sidebar.caption(f"Session: {totals.calls} {noun} · {totals.total_tokens:,} tokens")
+
+
+def record_cost(label: str, model: str, reply: Reply) -> None:
+    """Append one completed call to the session cost ledger."""
+    st.session_state.setdefault("costs", []).append(CallCost.from_reply(label, model, reply))
 
 
 def show_samples(*, disabled: bool) -> None:
@@ -204,7 +231,9 @@ def analyse(documents: Documents) -> list[str]:
     # FitAnalysisVariant(...) rejects forged browser values before they reach the file loader.
     variant = FitAnalysisVariant(st.session_state["fit_variant"])
     reply, errors = ask_model(
-        build_messages(documents, canary=canary, variant=variant), "Analysing your fit..."
+        build_messages(documents, canary=canary, variant=variant),
+        "Analysing your fit...",
+        label="Fit analysis",
     )
     if reply is not None:
         # Checked after the stream ends (ADR 0009): replaces the saved reply if the canary leaked.
@@ -220,7 +249,9 @@ def guard(text: str) -> tuple[GuardVerdict | None, list[str]]:
     """
     try:
         with st.spinner("Checking your input..."):
-            verdict = check_input(create_client(load_settings()), text)
+            result = check_input_reply(create_client(load_settings()), text)
+        record_cost("Guard", GUARD_MODEL, result.reply)
+        verdict = result.value
     except MODEL_ERRORS as error:
         return None, [explain(error)]
     if verdict.allowed:
@@ -231,27 +262,32 @@ def guard(text: str) -> tuple[GuardVerdict | None, list[str]]:
 
 
 def ask_model(
-    messages: list[ChatCompletionMessageParam], waiting: str
+    messages: list[ChatCompletionMessageParam], waiting: str, *, label: str
 ) -> tuple[Reply | None, list[str]]:
     """Stream an answer with the developer settings. Return the reply or the errors to show."""
     try:
+        settings = dev_settings()
         with st.spinner(waiting):
-            stream = stream_messages(create_client(load_settings()), messages, **dev_settings())
+            stream = stream_messages(create_client(load_settings()), messages, **settings)
             # Neutralise markdown images before Streamlit draws each chunk (ADR 0009).
             shown_text = str(st.write_stream(neutralise_stream(stream)))
+        record_cost(label, settings["model"], stream.reply)
         return replace(stream.reply, text=shown_text), []
     except MODEL_ERRORS as error:
         return None, [explain(error)]
 
 
 def ask_structured[T: BaseModel](
-    messages: list[ChatCompletionMessageParam], output: type[T], waiting: str
+    messages: list[ChatCompletionMessageParam], output: type[T], waiting: str, *, label: str
 ) -> tuple[T | None, list[str]]:
     """Get an answer as checked JSON, or the errors to show. Not streamed: JSON is shown whole."""
     try:
+        settings = dev_settings()
         with st.spinner(waiting):
             client = create_client(load_settings())
-            return send_structured(client, messages, output, **dev_settings()), []
+            result = send_structured_reply(client, messages, output, **settings)
+        record_cost(label, settings["model"], result.reply)
+        return result.value, []
     except MODEL_ERRORS as error:
         return None, [explain(error)]
 
@@ -410,7 +446,7 @@ def reply_to_chat() -> None:
     )
     text: str | None = None
     with st.chat_message("assistant"):
-        turn, errors = ask_structured(messages, InterviewerTurn, "Thinking...")
+        turn, errors = ask_structured(messages, InterviewerTurn, "Thinking...", label="Interviewer")
         if turn is not None:
             text = check_output(turn.message, canary=canary)
             st.markdown(text)
@@ -475,7 +511,9 @@ def score_interview() -> None:
     messages = scorecard_messages(
         st.session_state["documents"], st.session_state["chat"], canary=canary
     )
-    scorecard, errors = ask_structured(messages, Scorecard, "Writing your scorecard...")
+    scorecard, errors = ask_structured(
+        messages, Scorecard, "Writing your scorecard...", label="Scorecard"
+    )
     if scorecard is not None:
         st.session_state["scorecard"] = check_scorecard(scorecard, canary=canary)
     st.session_state["scorecard_errors"] = errors

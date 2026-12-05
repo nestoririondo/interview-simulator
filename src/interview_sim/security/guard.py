@@ -6,7 +6,7 @@ from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field
 
-from interview_sim.llm.client import send_structured
+from interview_sim.llm.client import StructuredReply, send_structured_reply
 from interview_sim.prompts.loader import render_prompt
 from interview_sim.security.delimiters import wrap_untrusted
 
@@ -42,9 +42,9 @@ def build_messages(text: str) -> list[ChatCompletionMessageParam]:
     ]
 
 
-def check_input(client: OpenAI, text: str) -> GuardVerdict:
-    """Classify `text`. Errors are raised, not swallowed: the caller fails closed (ADR 0008)."""
-    return send_structured(
+def check_input_reply(client: OpenAI, text: str) -> StructuredReply[GuardVerdict]:
+    """Classify `text` and return both the verdict and its usage/cost (ADR 0008)."""
+    return send_structured_reply(
         client,
         build_messages(text),
         GuardVerdict,
@@ -53,3 +53,8 @@ def check_input(client: OpenAI, text: str) -> GuardVerdict:
         reasoning_effort=GUARD_REASONING_EFFORT,
         verbosity="low",
     )
+
+
+def check_input(client: OpenAI, text: str) -> GuardVerdict:
+    """Classify `text`. Errors are raised, not swallowed: the caller fails closed (ADR 0008)."""
+    return check_input_reply(client, text).value

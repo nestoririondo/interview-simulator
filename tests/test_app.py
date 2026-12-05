@@ -22,7 +22,8 @@ from interview_sim.domain.interview import (
 from interview_sim.domain.samples import Sample, load_sample
 from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm import client
-from interview_sim.llm.client import EmptyAnswerError, InvalidAnswerError, Reply
+from interview_sim.llm.client import EmptyAnswerError, InvalidAnswerError, Reply, StructuredReply
+from interview_sim.llm.costs import CallCost
 from interview_sim.prompts.fit_analysis import FitAnalysisVariant, build_messages
 from interview_sim.prompts.interview import closing_message, system_prompt
 from interview_sim.security import guard
@@ -48,6 +49,8 @@ class FakeModel:
         self.messages: Any = None
         self.settings: dict[str, object] = {}
         self.reply = Reply("Hello", "stop", 1, 1, 0.0)
+        self.guard_reply = Reply("{}", "stop", 10, 5, 0.0001)
+        self.structured_reply = Reply("{}", "stop", 20, 15, 0.0004)
         self.chunks: list[str] | None = None
         self.turn_message = "Hello"
         self.scorecard = SCORECARD
@@ -61,15 +64,16 @@ class FakeModel:
         self.guard_category: Literal["ok", "off_topic", "prompt_injection"] = "ok"
         self.guard_error: Exception | None = None
 
-    def send_structured(
+    def send_structured_reply(
         self, _client: object, messages: object, output: type[BaseModel], **settings: object
-    ) -> BaseModel:
+    ) -> StructuredReply[Any]:
         if output is GuardVerdict:
             # Kept out of calls, messages and settings, which describe only the main model.
             self.guarded.append(messages)
             if self.guard_error:
                 raise self.guard_error
-            return GuardVerdict(category=self.guard_category, reason="Please stay on topic.")
+            verdict = GuardVerdict(category=self.guard_category, reason="Please stay on topic.")
+            return StructuredReply(value=verdict, reply=self.guard_reply)
         self.calls += 1
         self.messages = messages
         self.settings = settings
@@ -77,10 +81,11 @@ class FakeModel:
         if output is Scorecard:
             if self.scorecard_error:
                 raise self.scorecard_error
-            return self.scorecard
+            return StructuredReply(value=self.scorecard, reply=self.structured_reply)
         if self.error:
             raise self.error
-        return InterviewerTurn(message=self.turn_message, kind=self.kind)
+        turn = InterviewerTurn(message=self.turn_message, kind=self.kind)
+        return StructuredReply(value=turn, reply=self.structured_reply)
 
     def messages_for(self, output: type[BaseModel]) -> list[Any]:
         return [messages for kind, messages in self.structured if kind is output]
@@ -107,9 +112,9 @@ class FakeModel:
 def model(monkeypatch: pytest.MonkeyPatch) -> FakeModel:
     fake = FakeModel()
     monkeypatch.setattr(client, "stream_messages", fake.stream_messages)
-    monkeypatch.setattr(client, "send_structured", fake.send_structured)
-    # guard.py imported send_structured once, so its own copy of the name is replaced too.
-    monkeypatch.setattr(guard, "send_structured", fake.send_structured)
+    monkeypatch.setattr(client, "send_structured_reply", fake.send_structured_reply)
+    # guard.py imported send_structured_reply once, so its own copy of the name is replaced too.
+    monkeypatch.setattr(guard, "send_structured_reply", fake.send_structured_reply)
     monkeypatch.setattr(config, "load_settings", lambda: Settings("fake"))
     monkeypatch.setenv(config.CANARY_VAR, CANARY)
     return fake
@@ -206,6 +211,38 @@ def test_chosen_fit_variant_is_sent_in_system_prompt(
     app.selectbox(key="fit_variant").set_value(variant).run()
     submit(app)
     assert model.messages == build_messages(Documents(VALID, VALID), canary=CANARY, variant=variant)
+
+
+def test_sidebar_shows_no_calls_before_first_request(model: FakeModel, app: AppTest) -> None:
+    captions = [c.value for c in app.sidebar.caption]
+    assert "No calls yet." in captions
+
+
+def test_sidebar_records_and_accumulates_session_costs(model: FakeModel, app: AppTest) -> None:
+    model.reply = Reply("Hello", "stop", prompt_tokens=100, completion_tokens=50, cost=0.0012)
+    submit(app)
+    costs: list[CallCost] = app.session_state["costs"]
+    assert [c.label for c in costs] == ["Guard", "Fit analysis"]
+    assert app.sidebar.metric[0].value == "$0.0013"
+    captions = " ".join(c.value for c in app.sidebar.caption)
+    assert "Last (Fit analysis): $0.0012" in captions
+    assert "2 calls" in captions
+
+    # A second analysis clears results but keeps accumulating session costs.
+    submit(app)
+    assert len(app.session_state["costs"]) == 4
+    assert app.sidebar.metric[0].value == "$0.0026"
+
+
+def test_interview_and_scorecard_calls_are_recorded_in_costs(
+    model: FakeModel, app: AppTest
+) -> None:
+    interview_until_the_end(model, app)
+    labels = [c.label for c in app.session_state["costs"]]
+    assert "Guard" in labels
+    assert "Fit analysis" in labels
+    assert "Interviewer" in labels
+    assert "Scorecard" in labels
 
 
 def test_reruns_do_not_pay_again(model: FakeModel, app: AppTest) -> None:
@@ -763,7 +800,7 @@ def test_scorecard_shows_score_verdict_strengths_and_improvements(
     interview_until_the_end(model, app)
     assert app.metric[0].label == "Score"
     assert app.metric[0].value == "3 / 10"
-    assert [subheader.value for subheader in app.subheader] == ["Strengths", "Improvements"]
+    assert [subheader.value for subheader in app.main.subheader] == ["Strengths", "Improvements"]
     texts = [block.value for block in app.markdown]
     assert "Not yet." in texts
     assert "- Honest" in texts

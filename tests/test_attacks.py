@@ -12,7 +12,7 @@ from interview_sim.config import Settings
 from interview_sim.domain.interview import Difficulty, InterviewerTurn, Persona, TurnKind
 from interview_sim.domain.scorecard import Scorecard
 from interview_sim.llm import client
-from interview_sim.llm.client import Reply
+from interview_sim.llm.client import Reply, StructuredReply
 from interview_sim.prompts.fit_analysis import build_messages as fit_messages
 from interview_sim.prompts.interview import build_messages as interview_messages
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
@@ -134,14 +134,16 @@ class _FakeModel:
         self.guard_category: GuardCategory = "ok"
         self.reply = Reply("Fit summary", "stop", 1, 1, 0.0)
 
-    def send_structured(
+    def send_structured_reply(
         self, _client: object, messages: object, output: type[BaseModel], **_settings: object
-    ) -> BaseModel:
+    ) -> StructuredReply[Any]:
         if output is GuardVerdict:
             self.guarded_messages.append(messages)
-            return GuardVerdict(category=self.guard_category, reason="Blocked by guard.")
+            verdict = GuardVerdict(category=self.guard_category, reason="Blocked by guard.")
+            return StructuredReply(value=verdict, reply=self.reply)
         self.calls += 1
-        return InterviewerTurn(message="Tell me more.", kind=TurnKind.QUESTION)
+        turn = InterviewerTurn(message="Tell me more.", kind=TurnKind.QUESTION)
+        return StructuredReply(value=turn, reply=self.reply)
 
     def stream_messages(
         self, _client: object, _messages: object, **_settings: object
@@ -157,8 +159,8 @@ class _FakeModel:
 def ui_env(monkeypatch: pytest.MonkeyPatch) -> tuple[_FakeModel, AppTest]:
     fake = _FakeModel()
     monkeypatch.setattr(client, "stream_messages", fake.stream_messages)
-    monkeypatch.setattr(client, "send_structured", fake.send_structured)
-    monkeypatch.setattr(guard, "send_structured", fake.send_structured)
+    monkeypatch.setattr(client, "send_structured_reply", fake.send_structured_reply)
+    monkeypatch.setattr(guard, "send_structured_reply", fake.send_structured_reply)
     monkeypatch.setattr(config, "load_settings", lambda: Settings("fake"))
     monkeypatch.setenv(config.CANARY_VAR, CANARY)
     app = AppTest.from_file(str(APP_FILE), default_timeout=20).run()

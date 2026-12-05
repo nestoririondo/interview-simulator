@@ -35,6 +35,14 @@ class Reply:
     cost: float | None
 
 
+@dataclass(frozen=True)
+class StructuredReply[T: BaseModel]:
+    """A validated Pydantic answer paired with the underlying token usage and cost."""
+
+    value: T
+    reply: Reply
+
+
 def create_client(settings: Settings) -> OpenAI:
     return OpenAI(
         base_url=BASE_URL,
@@ -64,7 +72,7 @@ def send_messages(
     return _build_reply(choice.message.content, choice.finish_reason, response.usage)
 
 
-def send_structured[T: BaseModel](
+def send_structured_reply[T: BaseModel](
     client: OpenAI,
     messages: Sequence[ChatCompletionMessageParam],
     output: type[T],
@@ -73,8 +81,8 @@ def send_structured[T: BaseModel](
     max_tokens: int,
     reasoning_effort: str,
     verbosity: Verbosity,
-) -> T:
-    """Ask for JSON that follows the schema of `output`, and return it checked (ADR 0005)."""
+) -> StructuredReply[T]:
+    """Ask for JSON matching `output` and return both the validated model and its usage/cost."""
     response = client.chat.completions.create(
         model=model,
         messages=list(messages),
@@ -95,12 +103,35 @@ def send_structured[T: BaseModel](
     reply = _build_reply(choice.message.content, choice.finish_reason, response.usage)
     # Still checked: max_tokens can cut the JSON off, and some providers ignore the schema.
     try:
-        return output.model_validate_json(reply.text)
+        value = output.model_validate_json(reply.text)
     except ValidationError as error:
         raise InvalidAnswerError(
             f"The model's answer did not match {output.__name__} "
             f"(finish_reason: {reply.finish_reason}). If it is 'length', raise max_tokens."
         ) from error
+    return StructuredReply(value=value, reply=reply)
+
+
+def send_structured[T: BaseModel](
+    client: OpenAI,
+    messages: Sequence[ChatCompletionMessageParam],
+    output: type[T],
+    *,
+    model: str,
+    max_tokens: int,
+    reasoning_effort: str,
+    verbosity: Verbosity,
+) -> T:
+    """Ask for JSON that follows the schema of `output`, and return it checked (ADR 0005)."""
+    return send_structured_reply(
+        client,
+        messages,
+        output,
+        model=model,
+        max_tokens=max_tokens,
+        reasoning_effort=reasoning_effort,
+        verbosity=verbosity,
+    ).value
 
 
 class ReplyStream:

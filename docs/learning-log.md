@@ -433,3 +433,17 @@ One entry per slice, 3–5 lines: what I should now understand. Doubles as revie
 - Distinguishing **soft** (prompt-enforced Markdown schema, streamable) vs. **hard** (API-enforced
   JSON Schema + Pydantic, non-streamable) structured output keeps all 5 variants a clean,
   prompt-only experiment.
+
+## 4.2 Cost per call and per session
+
+- Used OpenRouter's `usage.cost` (exact billed USD returned in `response.usage`, including for
+  streamed calls via `stream_options={"include_usage": True}`) instead of maintaining a hardcoded
+  per-token price table that drifts on reasoning tokens, caching, or vendor price changes.
+- Added `StructuredReply[T]` and `send_structured_reply()` in `llm/client.py` (keeping
+  `send_structured()` as a 1-line `.value` wrapper) plus `check_input_reply()` in `security/guard.py`
+  so structured calls (guard, interviewer, scorecard) expose token usage and cost just like streams.
+- Built `llm/costs.py` (`CallCost`, `SessionTotals`, `session_totals()`, `format_usd()`) to keep
+  aggregation and formatting pure and testable — explicitly tracking `missing_cost_calls` (`None`
+  → `"n/a"` or trailing `"+"`) instead of silently treating missing prices as `$0`.
+- Wired `st.session_state["costs"]` (preserved across `clear_results()`) and a **Usage & cost**
+  block in the Developer sidebar, keeping cost telemetry out of the candidate UI. 316 tests pass.

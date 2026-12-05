@@ -13,9 +13,11 @@ from interview_sim.llm.client import (
     InvalidAnswerError,
     Reply,
     ReplyStream,
+    StructuredReply,
     create_client,
     send_messages,
     send_structured,
+    send_structured_reply,
     stream_messages,
 )
 
@@ -91,6 +93,24 @@ def send_turn(client: MagicMock) -> InterviewerTurn:
 def test_structured_answer_is_checked_and_returned() -> None:
     client = fake_client('{"message": "Why Python?", "kind": "question"}', "stop")
     assert send_turn(client) == InterviewerTurn(message="Why Python?", kind=TurnKind.QUESTION)
+
+
+def test_structured_reply_returns_value_with_usage_and_cost() -> None:
+    raw = '{"message": "Why Python?", "kind": "question"}'
+    client = fake_client(raw, "stop")
+    result = send_structured_reply(
+        client,
+        MESSAGES,
+        InterviewerTurn,
+        model="m",
+        max_tokens=50,
+        reasoning_effort="low",
+        verbosity="low",
+    )
+    assert result == StructuredReply(
+        value=InterviewerTurn(message="Why Python?", kind=TurnKind.QUESTION),
+        reply=Reply(raw, "stop", 31, 30, 1.81e-05),
+    )
 
 
 def test_structured_call_sends_the_strict_schema() -> None:
