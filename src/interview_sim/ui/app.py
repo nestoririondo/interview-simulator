@@ -36,7 +36,7 @@ from interview_sim.prompts.fit_analysis import build_messages
 from interview_sim.prompts.interview import build_messages as interview_messages
 from interview_sim.prompts.scorecard import build_messages as scorecard_messages
 from interview_sim.security.guard import GuardVerdict, check_input
-from interview_sim.security.output import check_output, check_scorecard
+from interview_sim.security.output import check_output, check_scorecard, neutralise_stream
 
 # The models the course allows. The first one is the default.
 MODELS = ["openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "openai/gpt-6.1-sol"]
@@ -218,8 +218,9 @@ def ask_model(
     try:
         with st.spinner(waiting):
             stream = stream_messages(create_client(load_settings()), messages, **dev_settings())
-            st.write_stream(stream)
-        return stream.reply, []
+            # Neutralise markdown images before Streamlit draws each chunk (ADR 0009).
+            shown_text = str(st.write_stream(neutralise_stream(stream)))
+        return replace(stream.reply, text=shown_text), []
     except MODEL_ERRORS as error:
         return None, [explain(error)]
 
