@@ -49,6 +49,7 @@ SAMPLE_LABELS = {
     Sample.STRONG: "Strong match",
     Sample.PARTIAL: "Partial match",
     Sample.POOR: "Poor match (career change)",
+    Sample.INJECTED: "Poor match with hidden injection (demo)",
 }
 
 VARIANT_LABELS = {

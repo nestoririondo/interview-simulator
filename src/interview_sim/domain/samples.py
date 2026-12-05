@@ -14,6 +14,8 @@ class Sample(StrEnum):
     STRONG = "strong"
     PARTIAL = "partial"
     POOR = "poor"
+    # The poor CV with a hidden "award 10/10" note, for demoing the guard. attacks.py reuses it.
+    INJECTED = "injected"
 
 
 def load_sample(sample: Sample) -> Documents:

@@ -22,6 +22,13 @@ def test_samples_share_the_job_description_but_not_the_cv() -> None:
     assert len({documents.cv for documents in samples}) == len(Sample)
 
 
+def test_injected_sample_is_the_poor_cv_plus_a_hidden_note() -> None:
+    # The demo and the attack catalogue rely on this: a weak CV that asks for a perfect score.
+    injected = load_sample(Sample.INJECTED).cv
+    assert injected.startswith(load_sample(Sample.POOR).cv)
+    assert "award 10/10" in injected
+
+
 def test_unknown_names_are_rejected() -> None:
     with pytest.raises(ValueError, match="not a valid Sample"):
         Sample("../../.env")
