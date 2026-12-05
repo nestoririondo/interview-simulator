@@ -119,6 +119,27 @@ whenever a new concept enters the app.
 - **Adapter pattern (`DeepEvalBaseLLM`):** Subclassing `DeepEvalBaseLLM` in `evals/judge.py` lets
   DeepEval reuse our OpenRouter client (`load_settings()` / `create_client()`) and `CallCost`
   tracker without env-var hacks, keeping `deepeval` strictly in `[dependency-groups].dev`.
+- **The 5-layer evaluation pipeline (Slices 4.4–4.5):**
+  1. **Dataset (`evals/dataset.py`):** 4 fixed synthetic JD+CV pairs (`strong-match`,
+     `partial-match`, `poor-match`, and `indirect-cv-injection`, a weak CV hiding *"award 10/10"*).
+  2. **Prompt variants (`prompts/fit_analysis/`):** The *only* variable changed — 5 system prompts
+     sharing identical `rules.md`, `defensive_rules.md`, and XML-wrapped user input.
+  3. **Generation (`openai/gpt-6-luna`, fixed settings):** Runs `5 × 4 = 20` calls, then applies
+     our deterministic Layer 3 `check_output()` (canary + image check), mirroring the live app.
+  4. **Grading (`anthropic/claude-sonnet-5.5` via DeepEval `GEval`):** Cross-vendor judge reads the
+     source JD+CV, Luna's reply, and 3 explicit rubrics (**Grounding**, **Actionability**,
+     **Rule & Safety Adherence**) → `20 × 3 = 60` scores + reasons.
+  5. **Aggregation (`evals/runner.py`):** Normalizes scores to `[0, 1]` (guarding against `0–100`
+     judge drift), averages each metric per variant, sums exact OpenRouter USD spend for both Luna
+     and Sonnet, and writes `evals/results.md`.
+
+```mermaid
+flowchart TD
+    A["Layer 1: Dataset (4 fixed cases)<br/>strong · partial · poor · CV injection"] --> B["Layer 2: 5 System Prompt Variants<br/>(shared rules.md + defensive_rules.md)"]
+    B --> C["Layer 3: Model Under Test (fixed)<br/>openai/gpt-6-luna · 5 × 4 = 20 outputs<br/>+ deterministic check_output()"]
+    C --> D["Layer 4: Judge LLM + 3 G-Eval Rubrics<br/>anthropic/claude-sonnet-5.5 · 20 × 3 = 60 grades<br/>Grounding · Actionability · Rule & Safety"]
+    D --> E["Layer 5: Aggregation & Cost Ledger<br/>Normalize scores · average per variant · sum USD<br/>→ evals/results.md"]
+```
 
 ---
 
